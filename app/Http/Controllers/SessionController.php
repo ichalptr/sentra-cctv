@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\SecurityAudit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +33,10 @@ class SessionController extends Controller
                 return null;
             }
 
-            return User::create(['name' => $d['name'], 'email' => strtolower($d['email']), 'password' => Hash::make($d['password'])]);
+            $user = new User;
+            $user->forceFill(['name' => $d['name'], 'email' => strtolower($d['email']), 'password' => Hash::make($d['password']), 'role' => 'admin', 'is_active' => true])->save();
+
+            return $user;
         });
         $r->session()->regenerate();
 
@@ -47,21 +51,25 @@ class SessionController extends Controller
             return redirect()->route('setup');
         }
 
-return view('session', ['setup' => false]);
+        return view('session', ['setup' => false]);
     }
 
     public function authenticate(Request $r)
     {
         $d = $r->validate(['email' => ['required', 'email'], 'password' => ['required', 'string', 'max:128']]);
-        if (! Auth::attempt(['email' => strtolower($d['email']), 'password' => $d['password']])) {
+        if (! Auth::attempt(['email' => strtolower($d['email']), 'password' => $d['password'], 'is_active' => true])) {
+            SecurityAudit::record('login.failed');
+
             return back()->withErrors(['email' => 'Email atau password tidak sesuai.'])->onlyInput('email');
         }$r->session()->regenerate();
+        SecurityAudit::record('login.success');
 
         return redirect()->intended(route('dashboard'));
     }
 
     public function logout(Request $r)
     {
+        SecurityAudit::record('logout');
         Auth::logout();
         $r->session()->invalidate();
         $r->session()->regenerateToken();

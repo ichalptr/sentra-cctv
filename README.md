@@ -49,7 +49,17 @@ Tidak perlu menghapus, memindahkan, atau mengganti file versi lama. Proyek Larav
 
 ## Batas percobaan
 
-Video menggunakan stock footage dan satu klip dataset CCTV MEVA untuk uji playback, belum terhubung ke Frigate. Backup file MP4 kini menyalin file nyata, memverifikasi SHA-256, menyediakan playback salinan, dan menguji pemulihan. Folder uji lokal belum melindungi dari kerusakan disk; gunakan media terpisah untuk operasional. Status salinan dan penjadwal tersedia di menu Backup. Aplikasi masih memakai satu akun administrator; manajemen peran, reset password, dan audit log belum tersedia.
+Video menggunakan stock footage dan klip dataset CCTV MEVA untuk uji playback; NVR kantor belum diuji. Backup MP4 menyalin file nyata, memverifikasi SHA-256, menyediakan playback salinan, dan menguji pemulihan. Folder uji lokal belum melindungi dari kerusakan disk; gunakan media terpisah untuk operasional. Status salinan dan penjadwal tersedia di menu Backup.
+
+## Pengguna dan keamanan (31 Oktober 2026)
+
+- Buka **Pengguna & akses** sebagai Administrator IT untuk membuat akun HRD/Manager, memilih kamera, memberi izin rekaman, mengganti password, atau menonaktifkan akun. Akun lama tetap Administrator IT agar akses sebelumnya tidak terputus; tinjau dan turunkan perannya bila diperlukan.
+- Pengaturan, backup, dan manajemen pengguna hanya untuk admin. Kamera, insiden, video lokal, dan arsip diperiksa izinnya di server, termasuk saat URL dibuka langsung. Tanpa penugasan kamera, akun baru tidak mendapatkan tayangan.
+- Perubahan akun mencabut sesi Laravel pengguna; perubahan akun sendiri meminta login ulang. Sesi kedaluwarsa setelah 30 menit tidak aktif dan cookie sesi berakhir saat browser ditutup (fitur pemulihan sesi browser dapat mempertahankan cookie). Tidak ada pendaftaran publik atau password bawaan.
+- Log keamanan mencatat login, perubahan akses, penolakan admin, mutasi data, dan akses video lokal. Log bukan rekaman seluruh aktivitas player gateway. Reset password dilakukan admin; pemulihan lewat email dan MFA belum tersedia.
+- Login menggunakan hash password, CSRF, pembatasan percobaan login, sesi terenkripsi di database, cookie HttpOnly/SameSite, dan respons privat tanpa cache. Ini bukan hasil audit keamanan produksi.
+- HTTP localhost untuk uji mandiri. Sebelum akses dari PC HRD, siapkan HTTPS tepercaya untuk aplikasi dan gateway, set `APP_URL` ke alamat HTTPS dan `SESSION_SECURE_COOKIE=true`, lalu bangun ulang cache konfigurasi. Batasi jaringan ke LAN/VPN; document root tetap `public`.
+- Login dan izin Laravel **tidak otomatis melindungi stream gateway**. Autentikasi, pencabutan akun, playlist, dan segmen gateway harus dilindungi terpisah atau diintegrasikan dengan otorisasi server. Panduan satu kamera tersedia di [Panduan-Gateway-Hikvision.md](Panduan-Gateway-Hikvision.md). Gateway belum dipasang; kapasitas 8–9 NVR belum diuji.
 
 Data localStorage versi HTML tidak otomatis masuk database Laravel. Data dan halaman versi lama tetap utuh untuk perbandingan.
 

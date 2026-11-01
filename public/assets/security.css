@@ -218,3 +218,36 @@ dialog::backdrop { background: #111e32a6; }
 .archive-row p { color: #667085; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; margin: 5px 0; }
 .gateway-preview iframe { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; }
 @media(max-width:600px) { .setup-fields { grid-template-columns: minmax(0,1fr); gap: 0; } .archive-actions { flex-basis:100%; } }
+
+/* Keep archive previews secondary to live monitoring. */
+#camera-grid { display: block; }
+.camera-section + .camera-section { margin-top: 28px; }
+.camera-section-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin-bottom: 12px; }
+.camera-section-heading h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.camera-section-heading > span { color: #8993a2; font-size: 11px; }
+.footage-grid { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
+.footage-card { flex: 0 0 190px; scroll-snap-align: start; }
+.footage-card .camera-preview { height: auto; aspect-ratio: 16/9; }
+.footage-card .cam-info { padding: 10px 11px; }
+.footage-card .cam-info h3 { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.footage-card .cam-info p { font-size: 10px; margin-top: 4px; }
+.footage-card .sample-watermark, .footage-card .preview-open { font-size: 9px; padding: 2px 5px; }
+.footage-card .sample-watermark { left: 7px; top: 7px; }
+.footage-card .preview-open { right: 7px; bottom: 7px; }
+.footage-card .video-error { font-size: 10px; inset: auto 5px 5px; padding: 4px; }
+.archive-preview-label { display: grid; place-items: center; height: 100%; min-height: 106px; font-size: 12px; color: #bdc9d8; }
+.live-camera-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; }
+.live-camera-grid > :only-child { grid-column: 1/-1; }
+#camera-grid.list .live-camera-card { display: block; }
+#camera-grid.list .live-camera-card .cam-info { padding: 13px 14px; }
+#camera-grid.list .footage-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+#camera-grid.list .footage-card { display: grid; grid-template-columns: 120px minmax(0,1fr); }
+#camera-grid.list .footage-card .cam-info { padding: 10px 11px; }
+#camera-grid.list .footage-card .camera-preview { height: 100%; min-height: 80px; }
+.live-empty { padding: 32px 20px; border: 1px dashed #d6dee8; border-radius: 8px; text-align: center; background: #fff; color: #667085; font-size: 13px; }
+.live-empty p { font-size: 12px; margin: 8px 0 16px; }
+.offline-camera-list { display: grid; gap: 8px; }
+.offline-camera-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border: 1px solid #e2e6ec; border-radius: 6px; background: #fff; color: #536278; text-align: left; font-size: 12px; }
+.offline-camera-item small { flex: 1; color: #8993a2; font-size: 11px; overflow-wrap: anywhere; }
+.offline-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: #a7b0bd; }
+@media(max-width:700px) { .live-camera-grid { grid-template-columns: minmax(0,1fr); } #camera-grid.list .footage-grid { grid-template-columns: minmax(0,1fr); } .offline-camera-item { flex-wrap: wrap; } .offline-camera-item small { flex-basis: 100%; padding-left: 17px; } }

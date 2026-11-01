@@ -56,10 +56,12 @@ class StorageController extends Controller
         }
     }
 
-    public function play(string $id, CctvStorage $storage): BinaryFileResponse
+    public function play(string $id, CctvStorage $storage, Request $request): BinaryFileResponse
     {
+        abort_unless($request->user()->canViewRecordings(), 403);
         $archive = DB::table('video_archives')->where('id', $id)->whereNull('expired_at')->first();
         abort_unless($archive, 404);
+        abort_unless($request->user()->canViewCamera($archive->camera_key), 404);
         try {
             $path = $storage->path($archive);
         } catch (RuntimeException) {
