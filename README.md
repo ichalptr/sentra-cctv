@@ -1,7 +1,3 @@
-# Sentra — percobaan Laravel
-
-Migrasi terpisah dari versi HTML. Folder asli `C:\laragon\www\sentra-cctv` tidak diubah.
-
 ## Menjalankan di Laragon dan VS Code
 
 1. Buka folder `C:\laragon\www\sentra-cctv-laravel` di VS Code.
@@ -55,7 +51,7 @@ Video menggunakan stock footage dan klip dataset CCTV MEVA untuk uji playback; N
 
 - Buka **Pengguna & akses** sebagai Administrator IT untuk membuat akun HRD/Manager, memilih kamera, memberi izin rekaman, mengganti password, atau menonaktifkan akun. Akun lama tetap Administrator IT agar akses sebelumnya tidak terputus; tinjau dan turunkan perannya bila diperlukan.
 - Pengaturan, backup, dan manajemen pengguna hanya untuk admin. Kamera, insiden, video lokal, dan arsip diperiksa izinnya di server, termasuk saat URL dibuka langsung. Tanpa penugasan kamera, akun baru tidak mendapatkan tayangan.
-- Perubahan akun mencabut sesi Laravel pengguna; perubahan akun sendiri meminta login ulang. Sesi kedaluwarsa setelah 30 menit tidak aktif dan cookie sesi berakhir saat browser ditutup (fitur pemulihan sesi browser dapat mempertahankan cookie). Tidak ada pendaftaran publik atau password bawaan.
+- Perubahan akun mencabut sesi Laravel pengguna; perubahan akun sendiri meminta login ulang. Sesi kedaluwarsa setelah 120 menit tanpa permintaan ke server (`SESSION_LIFETIME=120`); pemeriksaan kamera pada tab pantauan yang terlihat memperbarui aktivitas sesi. Cookie sesi berakhir saat browser ditutup (fitur pemulihan sesi browser dapat mempertahankan cookie). Tidak ada pendaftaran publik atau password bawaan.
 - Log keamanan mencatat login, perubahan akses, penolakan admin, mutasi data, dan akses video lokal. Log bukan rekaman seluruh aktivitas player gateway. Reset password dilakukan admin; pemulihan lewat email dan MFA belum tersedia.
 - Login menggunakan hash password, CSRF, pembatasan percobaan login, sesi terenkripsi di database, cookie HttpOnly/SameSite, dan respons privat tanpa cache. Ini bukan hasil audit keamanan produksi.
 - HTTP localhost untuk uji mandiri. Sebelum akses dari PC HRD, siapkan HTTPS tepercaya untuk aplikasi dan gateway, set `APP_URL` ke alamat HTTPS dan `SESSION_SECURE_COOKIE=true`, lalu bangun ulang cache konfigurasi. Batasi jaringan ke LAN/VPN; document root tetap `public`.
