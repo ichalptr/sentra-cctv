@@ -8,7 +8,7 @@
     <title>Sentra</title>
     <link rel="stylesheet" href="{{ asset('assets/security.css') }}?v=technolife-20261031">
     <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-2">
-    <link rel="stylesheet" href="{{ asset('assets/workstation.css') }}?v=20261101-3">
+    <link rel="stylesheet" href="{{ asset('assets/workstation.css') }}?v=standard-camera-20261101-1">
 </head>
 <body class="workstation">
     <aside class="sidebar" id="sidebar" aria-label="Navigasi utama">
@@ -41,7 +41,7 @@
             </div>
         </header>
         <main>
-            <div class="page-heading"><div><p class="eyebrow">PUSAT PEMANTAUAN</p><h1 id="page-title">Pantauan langsung</h1><p id="page-subtitle">Pilih kamera utama dan pantau sumber lainnya dalam satu ruang.</p></div><span class="date-clock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><time id="clock"></time></span><button class="primary" id="quick-incident">＋ Catat kejadian</button></div>
+            <div class="page-heading"><div><p class="eyebrow">PUSAT PEMANTAUAN</p><h1 id="page-title">Pantauan langsung</h1><p id="page-subtitle">Pantau seluruh kamera dalam grid. Klik tayangan untuk memperbesar.</p></div><span class="date-clock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><time id="clock"></time></span><button class="primary" id="quick-incident">＋ Catat kejadian</button></div>
 
             <section id="live-page" class="page" aria-label="Pemantauan kamera">
 
@@ -51,10 +51,10 @@
                     <div class="tabs" id="camera-tabs"><button data-filter="all" class="selected">Semua ({{ count($boot['cameras']) + count($boot['publicCameras']) + (($boot['cameraSetup']['enabled'] ?? false) ? 1 : 0) }})</button>@if($boot['cameraSetup']['enabled'] ?? false)<button data-filter="gateway">Live perusahaan (1)</button>@endif
                     @if($boot['publicCamera'])<button data-filter="public">Live publik ({{ count($boot['publicCameras']) }})</button>@endif<button data-filter="available">Rekaman ({{ count(array_filter($boot['cameras'], fn ($c) => $c['online'])) }})</button><button data-filter="offline">Offline ({{ count(array_filter($boot['cameras'], fn ($c) => ! $c['online'])) }})</button></div>
                     <label class="search"><span class="sr-only">Cari kamera</span><input id="camera-search" type="search" placeholder="Cari kamera atau lokasi…" aria-label="Cari kamera"></label>
-                    <div class="monitor-tools"><button class="secondary" id="refresh-streams" type="button">Perbarui</button><button class="secondary" id="focus-monitor" type="button" aria-pressed="false">Mode fokus</button><div class="view-switch" aria-label="Tampilan kamera"><button class="selected" id="primary-view" type="button" aria-label="Kamera utama dan sumber lain" aria-pressed="true">Utama</button><button id="grid-view" aria-label="Semua kamera setara" aria-pressed="false">Grid</button><button id="list-view" aria-label="Tampilan daftar" aria-pressed="false">Daftar</button></div></div>
+                    <div class="monitor-tools"><button class="secondary" id="refresh-streams" type="button">Perbarui tayangan</button></div>
                 </div>
                 <div class="demo-notice"><span>{{ ($boot['cameraSetup']['enabled'] ?? false) ? 'Player kamera dikonfigurasi · periksa tayangan dan backup secara terpisah.' : ($boot['publicCamera'] ? 'Uji live publik tersedia · kamera perusahaan belum terhubung.' : 'Video contoh · bukan siaran langsung.') }}</span><button id="notification" class="text-button">Status koneksi</button></div>
-                <div class="camera-view-options"><span id="visible-camera-count" role="status"></span><span>Pilih Utamakan pada kamera yang ingin dipantau</span></div>
+                <div class="camera-view-options"><span id="visible-camera-count" role="status"></span><span>Klik tayangan untuk memperbesar</span></div>
                 <div id="camera-grid" class="camera-grid" aria-label="Footage dan livestream"></div>
                 </div>
                 <details class="workspace-details"><summary><span>Aktivitas &amp; koneksi</span><span class="drawer-hint">Ringkasan akses, catatan terbaru, dan koneksi kantor</span><span class="drawer-chevron" aria-hidden="true">⌄</span></summary><div class="workspace-details-body">                <div class="stats" aria-label="Ringkasan akses Anda">
@@ -132,6 +132,6 @@
     <dialog id="modal" aria-labelledby="modal-title"><div class="modal-top"><h2 id="modal-title"></h2><button id="close-modal" class="icon-btn" aria-label="Tutup dialog">✕</button></div><div id="modal-body"></div></dialog>
     <div id="toast" role="status"></div>
     <script>window.SENTRA_BOOT = {{ Illuminate\Support\Js::from($boot) }};</script>
-    <script type="module" src="{{ asset('assets/app.js') }}?v=semarang-20261101-1"></script>
+    <script type="module" src="{{ asset('assets/app.js') }}?v=standard-camera-20261101-1"></script>
 </body>
 </html>
