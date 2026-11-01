@@ -16,11 +16,40 @@ let incidents=read('incidents',[]);
 const records=read('records',[]);
 function archiveLabel(r){if(r?.timeBasis==='file')return `${r.date} · ${r.start} · waktu perubahan file server`;return r?.sourceTime?`${r.date} · ${r.start} · waktu sumber (zona tidak diketahui)`:`${r?.date||today} · ${r?.start||'08.00'} WIB · contoh`}
 $('#record-camera').innerHTML='<option value="all">Semua kamera</option>'+cameras.filter(c=>c.online).map(c=>`<option>${esc(c.name)}</option>`).join('');
-const titles={live:['Pantauan langsung','Pantauan langsung','Semua tayangan yang dapat Anda akses, dalam satu tampilan.'],recordings:['Rekaman','Rekaman','Cari kamera dan tanggal, lalu putar rekamannya.'],backup:['Backup','Backup','Salin, verifikasi, dan uji pemulihan rekaman.'],incidents:['Catatan kejadian','Catatan kejadian','Lihat kejadian yang sudah dicatat dan buka rekaman terkait.'],settings:['Pengaturan','Pengaturan','Ikuti tiga langkah untuk menyiapkan kamera dan backup.']};
+const titles={live:['Pantauan langsung','Pantauan langsung','Pilih kamera utama dan pantau sumber lainnya dalam satu ruang.'],recordings:['Rekaman','Rekaman','Cari kamera dan tanggal, lalu putar rekamannya.'],backup:['Backup','Backup','Salin, verifikasi, dan uji pemulihan rekaman.'],incidents:['Catatan kejadian','Catatan kejadian','Lihat kejadian yang sudah dicatat dan buka rekaman terkait.'],settings:['Pengaturan','Pengaturan','Ikuti tiga langkah untuk menyiapkan kamera dan backup.']};
 let activePage;
+let primaryCameraKey = null;
+let cameraLayout = 'primary';
+function applyCameraLayout() {
+    const cards = $$('.live-camera-card');
+    if (!cards.some(card => card.dataset.liveKey === primaryCameraKey)) {
+        primaryCameraKey = cards[0]?.dataset.liveKey || null;
+    }
+    $('#camera-grid').classList.toggle('primary-layout', cameraLayout === 'primary');
+    $('#camera-grid').classList.toggle('list', cameraLayout === 'list');
+    cards.forEach(card => {
+        const selected = card.dataset.liveKey === primaryCameraKey;
+        card.classList.toggle('is-primary', selected);
+        const button = card.querySelector('[data-select-primary]');
+        button.textContent = selected ? 'Kamera utama' : 'Utamakan';
+        button.setAttribute('aria-pressed', String(selected));
+    });
+    const grid = $('.live-camera-grid');
+    if (grid) grid.style.setProperty('--feed-rows', Math.max(1, cards.length - 1));
+    ['primary', 'grid', 'list'].forEach(layout => {
+        const button = $('#' + layout + '-view');
+        button.classList.toggle('selected', layout === cameraLayout);
+        button.setAttribute('aria-pressed', String(layout === cameraLayout));
+    });
+}
+function chooseCameraLayout(layout) { cameraLayout = layout; applyCameraLayout(); }
+$('#primary-view').onclick = () => chooseCameraLayout('primary');
+function setFocusMode(enabled){document.body.classList.toggle('focus-monitor',enabled);$('#focus-monitor').setAttribute('aria-pressed',String(enabled));$('#focus-monitor').textContent=enabled?'Keluar mode fokus':'Mode fokus'}
+$('#focus-monitor').onclick=()=>setFocusMode(!document.body.classList.contains('focus-monitor'));$('#refresh-streams').onclick=()=>{renderCameras();toast('Tayangan dimuat ulang. Status sumber sedang diperiksa.');};
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('#modal').open)setFocusMode(false)});
 function closeNavigation(){$('#sidebar').classList.remove('open');$('#mobile-menu').setAttribute('aria-expanded','false');$('#menu-backdrop').hidden=true}
 $('#mobile-menu').onclick=()=>{const open=$('#sidebar').classList.toggle('open');$('#mobile-menu').setAttribute('aria-expanded',String(open));$('#menu-backdrop').hidden=!open};$('#menu-backdrop').onclick=closeNavigation;document.addEventListener('keydown',event=>{if(event.key==='Escape')closeNavigation()});
-function page(p){if(p==='monitor')p='live';closeNavigation();if(!titles[p]||(['backup','settings'].includes(p)&&!permissions.manage)||(p==='recordings'&&!permissions.recordings))p='live';$$('.page').forEach(x=>x.hidden=x.id!==p+'-page');$$('nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===p));$('#breadcrumb-title').textContent=titles[p][0];$('#page-title').textContent=titles[p][1];$('#page-subtitle').textContent=titles[p][2];location.hash=p;updateGridPlayback();if(activePage!==p){window.scrollTo({top:0,behavior:"instant"})}activePage=p}
+function page(p){if(p==='monitor')p='live';closeNavigation();if(!titles[p]||(['backup','settings'].includes(p)&&!permissions.manage)||(p==='recordings'&&!permissions.recordings))p='live';$$('.page').forEach(x=>x.hidden=x.id!==p+'-page');$$('nav button').forEach(x=>{x.classList.toggle('active',x.dataset.page===p);if(x.dataset.page===p)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});if(p!=='live')setFocusMode(false);$('#breadcrumb-title').textContent=titles[p][0];$('#page-title').textContent=titles[p][1];$('#page-subtitle').textContent=titles[p][2];location.hash=p;updateGridPlayback();if(activePage!==p){window.scrollTo({top:0,behavior:"instant"})}activePage=p}
 $$('[data-page]').forEach(b=>b.addEventListener('click',()=>page(b.dataset.page)));window.addEventListener('hashchange',()=>page(location.hash.slice(1)));
 function tick(){$('#clock').textContent=new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date())+' WIB'}tick();setInterval(tick,1000);
 function toast(s){$('#toast').textContent=s;$('#toast').classList.add('show');clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4500)}
@@ -35,6 +64,7 @@ let thumbnailSession;
 function stopThumbnailLoading(){thumbnailSession?.abort();thumbnailSession=undefined}
 function updateFootagePreviews(){
 if(location.hash!=='#live'||document.hidden||$('#modal').open){stopThumbnailLoading();return}
+if ($('.footage-section') && !$('.footage-section').open) { stopThumbnailLoading(); return; }
 if(thumbnailSession)return;
 const videos=$$('.grid-video').filter(v=>!footagePosters.has(v.dataset.clip));
 if(!videos.length)return;
@@ -69,20 +99,34 @@ const footage=items.filter(c=>c.online&&!c.restricted).map(c=>{const record=reco
 const offline=items.filter(c=>!c.online);
 const restrictedSection=items.some(c=>c.restricted&&c.online)?'<p class="form-note">Izin melihat rekaman belum diberikan. Hubungi Administrator IT untuk akses rekaman kamera yang ditugaskan.</p>':'';
 const visiblePublic=publicCameras.filter(c=>(filter==='all'||filter==='public')&&`${c.name} ${c.zone}`.toLowerCase().includes(query));
-const gatewayCard=gatewayCamera.enabled&&(filter==='all'||filter==='gateway')&&`${gatewayCamera.name} ${gatewayCamera.location}`.toLowerCase().includes(query)?`<article class="camera-card live-camera-card"><div class="camera-preview gateway-preview"><iframe data-src="${esc(gatewayUrl())}" title="Tayangan gateway ${esc(gatewayCamera.name)}" allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="no-referrer" tabindex="-1"></iframe><span class="sample-watermark">Player kamera</span><button class="public-preview-open" data-gateway><span>Perbesar ↗</span></button></div><div class="cam-info"><div><h3>${esc(gatewayCamera.name)}</h3><p>${esc(gatewayCamera.location||'Gateway perusahaan')} · periksa tayangan</p></div><button data-gateway aria-label="Perbesar kamera">↗</button></div></article>`:'';
-const publicCard=visiblePublic.map(publicCamera=>`<article class="camera-card live-camera-card public-camera-card"><div class="camera-preview public-preview"><iframe data-public-preview="${esc(publicCamera.id)}" data-src="${esc(publicPreviewUrl(publicCamera))}" title="Preview live ATCS Denpasar · ${esc(publicCamera.name)}" allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="no-referrer" tabindex="-1"></iframe><span class="sample-watermark live-label">Live publik</span><span data-public-preview-error class="public-preview-error" role="status" hidden></span><button class="public-preview-open" data-public-camera="${esc(publicCamera.id)}" aria-label="Perbesar live ${esc(publicCamera.name)}"><span>Perbesar ↗</span></button></div><div class="cam-info"><div><h3>${esc(publicCamera.name)}</h3><p>${esc(publicCamera.zone)}</p></div><button data-public-camera="${esc(publicCamera.id)}" aria-label="Detail live ${esc(publicCamera.name)}">↗</button></div></article>`).join('');
+const gatewayCard=gatewayCamera.enabled&&(filter==='all'||filter==='gateway')&&`${gatewayCamera.name} ${gatewayCamera.location}`.toLowerCase().includes(query)?`<article class="camera-card live-camera-card" data-live-key="gateway"><div class="camera-preview gateway-preview"><iframe data-src="${esc(gatewayUrl())}" title="Tayangan gateway ${esc(gatewayCamera.name)}" allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="no-referrer" tabindex="-1"></iframe><span class="sample-watermark">Player kamera</span><button class="public-preview-open" data-gateway><span>Perbesar ↗</span></button></div><div class="cam-info"><div><h3>${esc(gatewayCamera.name)}</h3><p>${esc(gatewayCamera.location||'Gateway perusahaan')} · periksa tayangan</p></div><div class="feed-actions"><button data-select-primary="gateway" type="button" aria-pressed="false">Utamakan</button><button data-gateway aria-label="Perbesar kamera">↗</button></div></div></article>`:'';
+const publicCard=visiblePublic.map(publicCamera=>`<article class="camera-card live-camera-card public-camera-card" data-live-key="public-${esc(publicCamera.id)}"><div class="camera-preview public-preview"><iframe data-public-preview="${esc(publicCamera.id)}" data-src="${esc(publicPreviewUrl(publicCamera))}" title="Preview live ${esc(publicCamera.sourceName)} · ${esc(publicCamera.name)}" allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="no-referrer" tabindex="-1"></iframe><span class="sample-watermark live-label">PUBLIK</span><span data-public-preview-error class="public-preview-error" role="status" hidden></span><button class="public-preview-open" data-public-camera="${esc(publicCamera.id)}" aria-label="Perbesar live ${esc(publicCamera.name)}"><span>Perbesar ↗</span></button></div><div class="cam-info"><div><h3>${esc(publicCamera.name)}</h3><p>${esc(publicCamera.zone)}</p><span class="source-status" data-public-source-status data-state="checking">Memeriksa sumber</span></div><div class="feed-actions"><button data-select-primary="public-${esc(publicCamera.id)}" type="button" aria-pressed="false">Utamakan</button><button data-public-camera="${esc(publicCamera.id)}" aria-label="Detail live ${esc(publicCamera.name)}">↗</button></div></div></article>`).join('');
 
 const footageCards=footage.map(({camera:c,record:r,updatedAt})=>`<article class="camera-card footage-card"><button class="camera-preview" data-camera="${esc(c.id)}" aria-label="Buka footage ${esc(c.name)}">${c.mode==='archive'?'<span class="archive-preview-label">Arsip rekaman</span>':`<video class="grid-video" data-video-src="${esc(c.video)}" poster="${esc(footagePosters.get(c.id)||'')}" data-clip="${esc(c.id)}" muted loop playsinline preload="metadata" aria-label="Rekaman demo ${esc(c.name)}" tabindex="-1"></video>`}<span class="sample-watermark">${c.mode==='archive'?'Arsip':'Demo'}</span><span class="preview-open">Putar ↗</span>${c.mode==='archive'?'':'<span class="video-error" hidden>Preview gagal dimuat. Klik untuk mencoba.</span>'}</button><div class="cam-info"><div><h3>${esc(c.name)}</h3><p class="footage-recency" title="Waktu perubahan file, bukan waktu kejadian kamera">${updatedAt?'File diperbarui · ':''}<time data-footage-time="${esc(updatedAt||'')}" ${updatedAt?`datetime="${esc(updatedAt)}"`:''}>${esc(relativeFileTime(updatedAt))}</time></p></div></div></article>`).join('');
 const liveCards=gatewayCard+publicCard;
-const footageSection=footage.length?`<section class="camera-section footage-section" aria-labelledby="footage-heading"><div class="camera-section-heading"><h2 id="footage-heading">Footage</h2><span>Urutan terbaru berdasarkan waktu file</span></div><div class="footage-grid">${footageCards}</div></section>`:'';
+const footageSection=footage.length?`<details class="camera-section footage-section"${filter==='available'||query?' open':''}><summary><span>Footage &amp; arsip <span class="drawer-count">${footage.length}</span></span><span class="drawer-hint">Rekaman tersimpan · bukan siaran langsung</span><span class="drawer-chevron" aria-hidden="true">⌄</span></summary><div class="footage-grid">${footageCards}</div></details>`:'';
 const showLiveEmpty=permissions.manage&&filter==='all'&&!query&&!publicCameras.length&&!gatewayCamera.enabled;
-const liveSection=liveCards||showLiveEmpty?`<section class="camera-section livestream-section" aria-labelledby="livestream-heading"><div class="camera-section-heading"><h2 id="livestream-heading">Livestream</h2><span>Tayangan langsung</span></div><div class="live-camera-grid">${liveCards||'<div class="live-empty"><strong>Belum ada livestream yang terhubung</strong><p>Hubungkan halaman player kamera melalui Pengaturan.</p><button class="secondary" data-camera-settings>Atur kamera</button></div>'}</div></section>`:'';
+const liveSection=liveCards||showLiveEmpty?`<section class="camera-section livestream-section" aria-labelledby="livestream-heading"><div class="camera-section-heading"><h2 id="livestream-heading">Tayangan langsung</h2><span>${visiblePublic.length+(gatewayCard?1:0)} sumber ditampilkan</span></div><div class="live-camera-grid">${liveCards||'<div class="live-empty"><strong>Belum ada livestream yang terhubung</strong><p>Hubungkan halaman player kamera melalui Pengaturan.</p><button class="secondary" data-camera-settings>Atur kamera</button></div>'}</div></section>`:'';
 const offlineSection=offline.length?`<section class="camera-section offline-section" aria-labelledby="offline-heading"><div class="camera-section-heading"><h2 id="offline-heading">Kamera offline</h2></div><div class="offline-camera-list">${offline.map(c=>`<button class="offline-camera-item" data-camera="${esc(c.id)}"><span class="offline-dot" aria-hidden="true"></span><span>${esc(c.name)}</span><small>${esc(c.zone)} · status contoh</small><span aria-hidden="true">↗</span></button>`).join('')}</div></section>`:'';
-$('#camera-grid').innerHTML=restrictedSection+footageSection+liveSection+offlineSection||'<div class="empty">Kamera tidak ditemukan. Ubah pencarian atau pilih Semua.</div>';
+$('#visible-camera-count').textContent=(footage.length+offline.length+visiblePublic.length+(gatewayCard?1:0))+' tayangan ditampilkan';
+$('#camera-grid').innerHTML=liveSection+restrictedSection+footageSection+offlineSection||'<div class="camera-empty-state"><span class="empty-state-symbol" aria-hidden="true">⌕</span><h3>Tidak ada tayangan yang sesuai</h3><p>Coba kata pencarian lain atau tampilkan semua sumber yang dapat Anda akses.</p><button class="secondary" id="reset-camera-filter">Reset pencarian</button></div>';
+const resetFilter=$('#reset-camera-filter');if(resetFilter)resetFilter.onclick=()=>{query='';filter='all';$('#camera-search').value='';$$('#camera-tabs button').forEach(b=>{b.classList.toggle('selected',b.dataset.filter==='all');b.setAttribute('aria-pressed',String(b.dataset.filter==='all'))});renderCameras()};
 $$('[data-camera]').forEach(b=>b.onclick=()=>cameraDetail(b.dataset.camera));$$('[data-public-camera]').forEach(b=>b.onclick=()=>openPublicCamera(b.dataset.publicCamera));$$('[data-gateway]').forEach(b=>b.onclick=()=>openGateway());$$('[data-camera-settings]').forEach(b=>b.onclick=()=>page('settings'));
+$$('[data-select-primary]').forEach(button => button.onclick = () => {
+    primaryCameraKey = button.dataset.selectPrimary;
+    chooseCameraLayout('primary');
+});
+applyCameraLayout();
+const footageDrawer = $('.footage-section');
+if (footageDrawer) footageDrawer.addEventListener('toggle', updateGridPlayback);
 $$('.grid-video').forEach(v=>{v.muted=true;v.addEventListener('loadedmetadata',()=>{const c=cameras.find(c=>c.id===v.dataset.clip);if(Number.isFinite(v.duration)){c.seconds=v.duration;renderRecords()}});v.addEventListener('error',()=>{v.parentElement.querySelector('.video-error').hidden=false})});updateGridPlayback()
 }
 
+function streamAgeLabel(result) {
+    if (result.ageSeconds === null || result.ageSeconds === undefined) return 'Umur stream belum terverifikasi';
+    const age = result.ageSeconds;
+    return 'Umur segmen ' + (age < 60 ? age + ' dtk' : Math.floor(age / 60) + ' mnt ' + age % 60 + ' dtk');
+}
 const publicPreviewSessions=new Map();
 function publicPreviewUrl(camera){
 const url=new URL(camera.embedUrl);
@@ -101,7 +145,10 @@ if(!camera||publicPreviewSessions.get(camera.id)?.frame===frame)return;
 const session=new AbortController();session.frame=frame;publicPreviewSessions.set(camera.id,session);
 frame.src=frame.dataset.src;
 let checking=false,needsRetry=false;
-const error=frame.closest('article').querySelector('[data-public-preview-error]');
+const card=frame.closest('article');
+const error=card.querySelector('[data-public-preview-error]');
+const status=card.querySelector('[data-public-source-status]');
+function showSourceState(state,label){card.dataset.sourceState=state;status.dataset.state=state;status.textContent=label;}
 async function checkPreviewSource(){
 if(checking||session.signal.aborted)return;checking=true;
 try{
@@ -109,11 +156,11 @@ const response=await fetch(camera.statusUrl,{credentials:'same-origin',headers:{
 if(!response.ok)throw Error('Status sumber belum dapat diperiksa. Buka pemutar untuk mencoba lagi.');
 const result=await response.json();
 if(result.status==='available'){
-error.hidden=true;if(needsRetry||!frame.hasAttribute('src'))frame.src=frame.dataset.src;needsRetry=false;
+showSourceState('available',streamAgeLabel(result));error.hidden=true;if(needsRetry||!frame.hasAttribute('src'))frame.src=frame.dataset.src;needsRetry=false;
 }else{
-needsRetry=true;error.textContent=result.status==='stale'?'Sumber belum memperbarui data. Tayangan mungkin tertunda.':'Sumber sulit dijangkau. Jika tayangan berhenti, buka pemutar untuk mencoba lagi.';error.hidden=false;
+showSourceState(result.status==='stale'?'stale':'unavailable',result.status==='stale'?(result.withinTolerance===false?'Umur stream ≥ 4 menit':'Pembaruan tertunda'):'Sumber tidak tersedia');needsRetry=true;error.textContent=result.status==='stale'?(result.withinTolerance===false?'Stream melewati batas 4 menit. Klik untuk memeriksa sumber.':'Pembaruan tayangan tertunda. Klik untuk memeriksa sumber.'):'Sumber belum tersedia. Klik tayangan untuk mencoba kembali.';error.hidden=false;
 }
-}catch(problem){if(!session.signal.aborted){needsRetry=true;error.textContent=problem.message;error.hidden=false}}
+}catch(problem){if(!session.signal.aborted){showSourceState('unknown','Status belum terverifikasi');needsRetry=true;error.textContent=problem.message;error.hidden=false}}
 finally{checking=false}
 }
 const timer=setInterval(checkPreviewSource,30000);session.signal.addEventListener('abort',()=>clearInterval(timer),{once:true});checkPreviewSource();
@@ -123,7 +170,7 @@ const timer=setInterval(checkPreviewSource,30000);session.signal.addEventListene
 function openPublicCamera(id=publicCameras[0]?.id){
 const publicCamera=publicCameras.find(camera=>camera.id===id);
 if(!publicCamera)return;
-modal('Live publik · '+publicCamera.name,`<div class="public-player-frame"><iframe id="public-player" src="${esc(publicCamera.embedUrl)}" title="Live ATCS Denpasar · ${esc(publicCamera.name)}" allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="no-referrer" allowfullscreen></iframe></div><div class="public-source-status"><p id="public-status" role="status">Memeriksa respons sumber…</p><button id="retry-public" class="secondary">Coba lagi</button></div><p class="help-text">Sumber: <a href="${esc(publicCamera.source)}" target="_blank" rel="noopener">ATCS Dishub Kota Denpasar ↗</a> · Zona waktu lokasi: WITA.</p><p class="help-text">Siaran publik ini belum direkam. Playback dan penanda posisi tersedia pada rekaman demo, bukan pada siaran ini.</p><p class="help-text">Jika video tidak tampil meskipun sumber merespons, coba lagi atau buka situs sumber.</p>`);
+modal('Live publik · '+publicCamera.name,`<div class="public-player-frame"><iframe id="public-player" src="${esc(publicCamera.embedUrl)}" title="Live ${esc(publicCamera.sourceName)} · ${esc(publicCamera.name)}" allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="no-referrer" allowfullscreen></iframe></div><div class="public-source-status"><p id="public-status" role="status">Memeriksa respons sumber…</p><button id="retry-public" class="secondary">Coba lagi</button></div><p class="help-text">Sumber: <a href="${esc(publicCamera.source)}" target="_blank" rel="noopener">${esc(publicCamera.sourceName)} ↗</a> · Zona waktu lokasi: ${esc(publicCamera.timezone)}. Batas umur stream: kurang dari 4 menit.</p><p class="help-text">Siaran publik ini belum direkam. Playback dan penanda posisi tersedia pada rekaman demo, bukan pada siaran ini.</p><p class="help-text">Jika video tidak tampil meskipun sumber merespons, coba lagi atau buka situs sumber.</p>`);
 playerEvents=new AbortController();const signal=playerEvents.signal;let checking=false;
 const frame=$('#public-player'),status=$('#public-status'),retry=$('#retry-public');
 async function checkSource(reload=false){
@@ -135,7 +182,7 @@ if(!response.ok)throw Error(response.status===401||response.status===419?'Sesi b
 const result=await response.json();
 const labels={available:'Sumber live merespons',stale:'Siaran belum memperbarui data. Coba lagi.',unavailable:'Sumber live tidak merespons. Coba lagi.'};
 const checked=new Date(result.checkedAt).toLocaleTimeString('id-ID',{timeZone:'Asia/Jakarta',hour:'2-digit',minute:'2-digit',second:'2-digit'});
-status.textContent=(labels[result.status]||'Status sumber belum diketahui.')+' · Dicek '+checked+' WIB';
+status.textContent=(labels[result.status]||'Status sumber belum diketahui.')+' · '+streamAgeLabel(result)+' · Dicek '+checked+' WIB';
 status.dataset.state=result.status;
 if(result.status==='available'){
 if(reload||frame.getAttribute('src')==='about:blank')frame.src=publicCamera.embedUrl;
@@ -160,7 +207,7 @@ on('timeupdate',sync);on('playing',()=>{failed=false;$('#player-state').textCont
 $('#skip-back').onclick=()=>{v.currentTime=Math.max(0,v.currentTime-5);sync()};$('#skip-forward').onclick=()=>{v.currentTime=Math.min(Number.isFinite(v.duration)?v.duration:0,v.currentTime+5);sync()};$('#playback-speed').onchange=e=>{v.playbackRate=Number(e.target.value)};$('#playback-loop').onchange=e=>{v.loop=e.target.checked};
 $('#mark-incident').onclick=()=>{const second=v.currentTime;v.pause();incidentForm(c.name,r?.id||'',{cameraId:c.id,second})};if($('#export-record'))$('#export-record').onclick=()=>download({mode:'rekaman-demo',record:r?.id,camera:c.name,archiveDate:r?.date,archiveTime:r?.start,timeBasis:r?.sourceTime?'source-timezone-unspecified':'example-WIB',attribution:c.sourceTitle,license:c.license||'https://mixkit.co/license/#videoFree',sourceFile:c.sourceFile,changes:c.changes,clipDurationSeconds:v.duration,positionSeconds:v.currentTime,source:c.source,live:false},(r?.id||c.id)+'-metadata-demo.json');
 }
-$$('#camera-tabs button').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;$$('#camera-tabs button').forEach(x=>x.classList.toggle('selected',x===b));renderCameras()});$('#camera-search').oninput=e=>{query=e.target.value.toLowerCase();renderCameras()};$('#grid-view').onclick=()=>{$('#camera-grid').classList.remove('list');$('#grid-view').classList.add('selected');$('#list-view').classList.remove('selected')};$('#list-view').onclick=()=>{$('#camera-grid').classList.add('list');$('#list-view').classList.add('selected');$('#grid-view').classList.remove('selected')};
+$$('#camera-tabs button').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;$$('#camera-tabs button').forEach(x=>{x.classList.toggle('selected',x===b);x.setAttribute('aria-pressed',String(x===b))});renderCameras()});$('#camera-search').oninput=e=>{query=e.target.value.toLowerCase();renderCameras()};$('#grid-view').onclick=()=>chooseCameraLayout('grid');$('#list-view').onclick=()=>chooseCameraLayout('list');
 function renderRecords(){const name=$('#record-camera').value,date=$('#record-date').value;const rows=records.filter(r=>(name==='all'||cameras[r.cam].name===name)&&(!date||date===r.date));$('#record-rows').innerHTML=rows.map(r=>`<tr><td><strong>${esc(cameras[r.cam].name)}</strong></td><td><time datetime="${esc(r.date)}">${esc(r.date)}</time></td><td>${esc(r.start)}<br><small>${r.timeBasis==='file'?'Waktu file server':r.sourceTime?'Waktu sumber':'WIB · contoh'}</small></td><td>${r.seconds?timecode(r.seconds):cameras[r.cam].mode==='archive'?'Lihat pemutar':clipDuration(cameras[r.cam])}</td><td>${incidents.some(i=>i.record===r.id)?'<span class="status-badge">Ada catatan</span>':'—'}</td><td><button class="table-action" data-record="${esc(r.id)}">Putar</button></td></tr>`).join('')||'<tr><td colspan="6" class="empty">Rekaman tidak ditemukan. Ubah filter kamera atau tanggal.</td></tr>';$$('[data-record]').forEach(b=>b.onclick=()=>{const r=records.find(r=>r.id===b.dataset.record);openPlayer(cameras[r.cam],r)})}
 $('#record-camera').onchange=renderRecords;$('#record-date').onchange=renderRecords;$('#reset-records').onclick=()=>{$('#record-camera').value='all';$('#record-date').value='';renderRecords()};
 function download(obj,name){const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('Metadata demo diunduh. Tidak memuat file video.')}

@@ -14,11 +14,8 @@ class CameraAccess
             return [$camera->key => ($payload['name'] ?? $camera->key).' · rekaman/footage'];
         })->all();
         $cameras['gateway-01'] = 'Kamera kantor 1 · gateway';
-        if (config('public-camera.enabled')) {
-            $cameras['public:gunung-agung'] = config('public-camera.name').' · publik';
-            foreach (config('public-camera.additional', []) as $camera) {
-                $cameras['public:'.$camera['id']] = $camera['name'].' · publik';
-            }
+        foreach (PublicCameraCatalog::all() as $camera) {
+            $cameras['public:'.$camera['id']] = $camera['name'].' · publik';
         }
 
         return $cameras;

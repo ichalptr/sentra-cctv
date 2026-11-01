@@ -4,7 +4,7 @@
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Pengguna & akses — Sentra</title>
     <link rel="stylesheet" href="{{ asset('assets/security.css') }}?v=technolife-20261031">
-    <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-1">
+    <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-2">
 </head>
 <body>
 <main class="access-shell">

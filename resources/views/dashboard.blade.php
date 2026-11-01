@@ -7,25 +7,25 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Sentra</title>
     <link rel="stylesheet" href="{{ asset('assets/security.css') }}?v=technolife-20261031">
-    <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-1">
+    <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-2">
+    <link rel="stylesheet" href="{{ asset('assets/workstation.css') }}?v=20261101-3">
 </head>
-<body>
+<body class="workstation">
     <aside class="sidebar" id="sidebar" aria-label="Navigasi utama">
         <a class="brand" href="#live" aria-label="Sentra, kembali ke pantauan"><span class="brand-symbol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 3v6c0 5-5 8-8 10-3-2-8-5-8-10V6Z"/><path d="m8 12 3 3 5-6"/></svg></span><span><span class="brand-name">sentra<span>.</span></span><span class="brand-by">BY TECHNOLIFE</span></span></a>
         <p class="nav-group">RUANG PANTAU</p>
         <nav aria-label="Menu utama">
-            <button data-page="live" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3Z"/></svg>Pantauan langsung</button>
-            @if($boot['permissions']['recordings'])<button data-page="recordings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4m-11-7 5 3-5 3Z"/></svg>Rekaman</button>@endif
-            <button data-page="incidents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c5-5 9 5 14 0v10c-5 5-9-5-14 0"/></svg>Catatan kejadian <span id="incident-count" class="nav-count">0</span></button>
+            <button data-page="live" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3Z"/></svg><span>Pantau</span></button>
+            @if($boot['permissions']['recordings'])<button data-page="recordings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4m-11-7 5 3-5 3Z"/></svg><span>Rekaman</span></button>@endif
+            <button data-page="incidents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c5-5 9 5 14 0v10c-5 5-9-5-14 0"/></svg><span>Kejadian</span> <span id="incident-count" class="nav-count">0</span></button>
             @if($boot['permissions']['manage'])
-            <button data-page="backup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17a5 5 0 0 1-.5-10A7 7 0 0 1 18 6a5.5 5.5 0 0 1 1 11M12 11v10m-4-6 4-4 4 4"/></svg>Penyimpanan &amp; backup</button>
+            <button data-page="backup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17a5 5 0 0 1-.5-10A7 7 0 0 1 18 6a5.5 5.5 0 0 1 1 11M12 11v10m-4-6 4-4 4 4"/></svg><span>Backup</span></button>
             <div class="sidebar-rule"></div><p class="nav-group">PREFERENSI</p>
-            <button data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 3-1 3-3 1v4l-2 1 2 3 3 1 1 3h5l1-3 3-1 2-3-2-2V6l-3-1-1-2Z"/><circle cx="11.5" cy="11" r="3"/></svg>Pengaturan</button>
-            <a href="{{ route('users.index') }}" class="text-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>Pengguna &amp; akses</a>
+            <button data-page="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 3-1 3-3 1v4l-2 1 2 3 3 1 1 3h5l1-3 3-1 2-3-2-2V6l-3-1-1-2Z"/><circle cx="11.5" cy="11" r="3"/></svg><span>Pengaturan</span></button>
+            <a href="{{ route('users.index') }}" class="text-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg><span>Pengguna</span></a>
             @endif
         </nav>
         <div class="sidebar-bottom">
-            <div class="help-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 3h.01"/></svg><strong>Baru menggunakan Sentra?</strong><p>Pilih kamera untuk memperbesar tayangan. Gunakan Catatan kejadian untuk menandai hal yang perlu ditinjau.</p></div>
             <div class="org-mark"><span class="org-symbol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h1m4 0h1M9 11h1m4 0h1M9 15h1m4 0h1M10 21v-3h4v3"/></svg></span><span><strong>Technolife</strong><small>Office monitoring</small></span></div>
         </div>
     </aside>
@@ -33,36 +33,37 @@
     <div class="app">
         <header class="topbar">
             <button id="mobile-menu" class="icon-btn mobile-menu" aria-label="Buka navigasi" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-            <div class="breadcrumb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v11H3Z"/><path d="M9 21v-8h6v8"/></svg><span>/</span><span>Ruang pantau</span><span>/</span><strong id="breadcrumb-title">Pantauan langsung</strong></div>
+            <a class="workspace-brand" href="#live">sentra<span>.</span><small>TECHNOLIFE</small></a><div class="breadcrumb"><strong id="breadcrumb-title">Pantauan langsung</strong></div>
             <div class="header-actions">
-                <span class="mode-pill"><span class="dot"></span>{{ ($boot['cameraSetup']['enabled'] ?? false) ? 'PLAYER GATEWAY' : 'SUMBER UJI' }}</span>
+                <span class="mode-pill"><span class="dot"></span>{{ ($boot['cameraSetup']['enabled'] ?? false) ? 'Gateway dikonfigurasi' : 'Lingkungan uji' }}</span>
                 <div class="header-profile"><span class="avatar">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span><span class="profile-text"><strong>{{ auth()->user()->name }}</strong><small>{{ auth()->user()->roleLabel() }}</small></span></div>
                 <form method="post" action="{{ route('logout') }}">@csrf<button class="text-button" type="submit">Keluar</button></form>
             </div>
         </header>
         <main>
-            <div class="page-heading"><div><h1 id="page-title">Pantauan langsung</h1><p id="page-subtitle">Semua tayangan yang dapat Anda akses, dalam satu tampilan.</p></div><span class="date-clock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><time id="clock"></time></span></div>
-            <div class="demo-notice"><span>{{ ($boot['cameraSetup']['enabled'] ?? false) ? 'Player kamera dikonfigurasi · periksa tayangan dan backup secara terpisah.' : ($boot['publicCamera'] ? 'Uji live publik tersedia · kamera perusahaan belum terhubung.' : 'Video contoh · bukan siaran langsung.') }}</span><button id="notification" class="text-button">Status koneksi</button></div>
+            <div class="page-heading"><div><p class="eyebrow">PUSAT PEMANTAUAN</p><h1 id="page-title">Pantauan langsung</h1><p id="page-subtitle">Pilih kamera utama dan pantau sumber lainnya dalam satu ruang.</p></div><span class="date-clock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><time id="clock"></time></span><button class="primary" id="quick-incident">＋ Catat kejadian</button></div>
 
             <section id="live-page" class="page" aria-label="Pemantauan kamera">
-                <div class="stats" aria-label="Ringkasan akses Anda">
-                    <div class="stat"><span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3Z"/></svg></span><div><p class="stat-label">Sumber terdaftar</p><strong class="stat-value">{{ count($boot['cameras']) + count($boot['publicCameras']) + (($boot['cameraSetup']['enabled'] ?? false) ? 1 : 0) }}</strong><p class="stat-note">Sesuai izin akun Anda</p></div></div>
-                    <div class="stat"><span class="stat-icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 22h8m-4-4v4"/></svg></span><div><p class="stat-label">Live publik</p><strong class="stat-value">{{ count($boot['publicCameras']) }}</strong><p class="stat-note">Sumber eksternal · untuk uji</p></div></div>
-                    <div class="stat"><span class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4m-11-7 5 3-5 3Z"/></svg></span><div><p class="stat-label">Rekaman tersedia</p><strong class="stat-value">{{ count($boot['records']) }}</strong><p class="stat-note">Footage &amp; arsip yang diizinkan</p></div></div>
-                    <div class="stat"><span class="stat-icon amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c5-5 9 5 14 0v10c-5 5-9-5-14 0"/></svg></span><div><p class="stat-label">Catatan kejadian</p><strong class="stat-value" id="summary-incident-count">{{ count($boot['incidents']) }}</strong><p class="stat-note">Tersimpan di server Sentra</p></div></div>
-                </div>
+
                 <div class="monitor-layout"><div class="monitor-primary">
 
                 <div class="camera-toolbar">
                     <div class="tabs" id="camera-tabs"><button data-filter="all" class="selected">Semua ({{ count($boot['cameras']) + count($boot['publicCameras']) + (($boot['cameraSetup']['enabled'] ?? false) ? 1 : 0) }})</button>@if($boot['cameraSetup']['enabled'] ?? false)<button data-filter="gateway">Live perusahaan (1)</button>@endif
                     @if($boot['publicCamera'])<button data-filter="public">Live publik ({{ count($boot['publicCameras']) }})</button>@endif<button data-filter="available">Rekaman ({{ count(array_filter($boot['cameras'], fn ($c) => $c['online'])) }})</button><button data-filter="offline">Offline ({{ count(array_filter($boot['cameras'], fn ($c) => ! $c['online'])) }})</button></div>
-                    <label class="search"><span class="sr-only">Cari kamera</span><input id="camera-search" placeholder="Cari kamera…" aria-label="Cari kamera"></label>
-                    <button class="primary" id="quick-incident">Catat kejadian</button>
+                    <label class="search"><span class="sr-only">Cari kamera</span><input id="camera-search" type="search" placeholder="Cari kamera atau lokasi…" aria-label="Cari kamera"></label>
+                    <div class="monitor-tools"><button class="secondary" id="refresh-streams" type="button">Perbarui</button><button class="secondary" id="focus-monitor" type="button" aria-pressed="false">Mode fokus</button><div class="view-switch" aria-label="Tampilan kamera"><button class="selected" id="primary-view" type="button" aria-label="Kamera utama dan sumber lain" aria-pressed="true">Utama</button><button id="grid-view" aria-label="Semua kamera setara" aria-pressed="false">Grid</button><button id="list-view" aria-label="Tampilan daftar" aria-pressed="false">Daftar</button></div></div>
                 </div>
-                <div class="camera-view-options"><span>Footage di atas, livestream di area utama. Klik preview untuk membuka.</span><div class="view-switch" aria-label="Tampilan kamera"><button class="selected" id="grid-view" aria-label="Tampilan kotak">Kotak</button><button id="list-view" aria-label="Tampilan daftar">Daftar</button></div></div>
+                <div class="demo-notice"><span>{{ ($boot['cameraSetup']['enabled'] ?? false) ? 'Player kamera dikonfigurasi · periksa tayangan dan backup secara terpisah.' : ($boot['publicCamera'] ? 'Uji live publik tersedia · kamera perusahaan belum terhubung.' : 'Video contoh · bukan siaran langsung.') }}</span><button id="notification" class="text-button">Status koneksi</button></div>
+                <div class="camera-view-options"><span id="visible-camera-count" role="status"></span><span>Pilih Utamakan pada kamera yang ingin dipantau</span></div>
                 <div id="camera-grid" class="camera-grid" aria-label="Footage dan livestream"></div>
                 </div>
-                <div class="right-column" aria-label="Informasi pemantauan">
+                <details class="workspace-details"><summary><span>Aktivitas &amp; koneksi</span><span class="drawer-hint">Ringkasan akses, catatan terbaru, dan koneksi kantor</span><span class="drawer-chevron" aria-hidden="true">⌄</span></summary><div class="workspace-details-body">                <div class="stats" aria-label="Ringkasan akses Anda">
+                    <div class="stat"><strong class="stat-value">{{ count($boot['cameras']) + count($boot['publicCameras']) + (($boot['cameraSetup']['enabled'] ?? false) ? 1 : 0) }}</strong><div><p class="stat-label">Sumber terdaftar</p><p class="stat-note">Dalam akses Anda</p></div></div>
+                    <div class="stat"><strong class="stat-value">{{ count($boot['publicCameras']) }}</strong><div><p class="stat-label">Sumber live publik</p><p class="stat-note">Tayangan eksternal untuk uji</p></div></div>
+                    <div class="stat"><strong class="stat-value">{{ count($boot['records']) }}</strong><div><p class="stat-label">Rekaman tersedia</p><p class="stat-note">Footage dan arsip</p></div></div>
+                    <div class="stat"><strong class="stat-value" id="summary-incident-count">{{ count($boot['incidents']) }}</strong><div><p class="stat-label">Catatan kejadian</p><p class="stat-note">Tersimpan di Sentra</p></div></div>
+                </div>
+<div class="right-column" aria-label="Informasi pemantauan">
                     <section class="panel source-panel"><div class="panel-head"><div><h2>Koneksi kantor</h2><p>Status konfigurasi Sentra</p></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 17.5h.01M15 7.5h3M15 17.5h3"/></svg></div><div class="rail-body">
                         <span class="source-label">{{ ($boot['cameraSetup']['enabled'] ?? false) ? 'PLAYER DIKONFIGURASI' : 'BELUM TERHUBUNG' }}</span>
                         <p class="rail-title">{{ ($boot['cameraSetup']['enabled'] ?? false) ? $boot['cameraSetup']['name'] : 'Kamera perusahaan' }}</p>
@@ -72,7 +73,7 @@
                     </div></section>
                     <section class="panel"><div class="panel-head"><h2>Catatan terbaru</h2><span class="tiny-badge">TERSIMPAN</span></div><div id="recent-incidents" class="activity-list"></div><div class="panel-link"><button class="text-button" data-page="incidents">Lihat semua catatan <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></div></section>
                     <p class="quick-tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></svg><span>Footage adalah rekaman. Label live publik menunjukkan sumber tayangan, bukan jaminan koneksi selalu tersedia.</span></p>
-                </div></div>
+                </div></div></details></div>
             </section>
 
             <section id="recordings-page" class="page" hidden>
@@ -131,6 +132,6 @@
     <dialog id="modal" aria-labelledby="modal-title"><div class="modal-top"><h2 id="modal-title"></h2><button id="close-modal" class="icon-btn" aria-label="Tutup dialog">✕</button></div><div id="modal-body"></div></dialog>
     <div id="toast" role="status"></div>
     <script>window.SENTRA_BOOT = {{ Illuminate\Support\Js::from($boot) }};</script>
-    <script type="module" src="{{ asset('assets/app.js') }}?v=sites-ui-20261101-1"></script>
+    <script type="module" src="{{ asset('assets/app.js') }}?v=semarang-20261101-1"></script>
 </body>
 </html>

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Support\CctvStorage;
+use App\Support\PublicCameraCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -71,24 +72,13 @@ class WorkspaceController extends Controller
     {
         $user = $request->user();
         $s = DB::table('workspace_settings')->pluck('payload', 'key')->map(fn ($v) => json_decode($v, true));
-        $publicCamera = config('public-camera.enabled') ? [
-            'id' => 'gunung-agung',
-            'name' => config('public-camera.name'),
-            'zone' => config('public-camera.location'),
-            'embedUrl' => config('public-camera.embed_url'),
-            'source' => config('public-camera.source_url'),
-            'statusUrl' => route('public-camera.status'),
-        ] : null;
-        $publicCameras = $publicCamera ? [$publicCamera] : [];
-        if ($publicCamera) {
-            foreach (config('public-camera.additional', []) as $camera) {
-                $publicCameras[] = [
-                    'id' => $camera['id'], 'name' => $camera['name'], 'zone' => config('public-camera.location'),
-                    'embedUrl' => 'https://atcs.denpasarkota.go.id/stream/'.$camera['stream'].'/',
-                    'source' => config('public-camera.source_url'), 'statusUrl' => route('public-camera.status', ['camera' => $camera['id']]),
-                ];
-            }
-        }
+        $publicCameras = array_map(fn (array $camera): array => [
+            'id' => $camera['id'], 'name' => $camera['name'], 'zone' => $camera['location'],
+            'embedUrl' => route('public-camera.player', ['camera' => $camera['id']]),
+            'source' => $camera['source_url'], 'sourceName' => $camera['source_name'],
+            'timezone' => $camera['timezone'], 'maxAgeSeconds' => $camera['max_age_seconds'],
+            'statusUrl' => route('public-camera.status', ['camera' => $camera['id']]),
+        ], PublicCameraCatalog::all());
         $storage = app(CctvStorage::class);
         $cameraSetup = $s['camera_setup'] ?? ['enabled' => false, 'name' => 'Kamera 1', 'location' => '', 'player_url' => ''];
         $publicCameras = array_values(array_filter($publicCameras, fn ($camera) => $user->canViewCamera('public:'.$camera['id'])));

@@ -31,6 +31,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/', [WorkspaceController::class, 'index'])->name('dashboard');
     Route::post('/logout', [SessionController::class, 'logout'])->name('logout');
     Route::get('/media/{file}', [WorkspaceController::class, 'media'])->name('media');
+    Route::get('/public-camera/{camera}/player', [PublicCameraController::class, 'player'])->name('public-camera.player');
     Route::get('/api/public-camera/status', [PublicCameraController::class, 'status'])->middleware('throttle:30,1')->name('public-camera.status');
     Route::post('/api/incidents', [WorkspaceController::class, 'storeIncident'])->name('incidents.store');
     Route::patch('/api/incidents/{id}/protect', [WorkspaceController::class, 'protect'])->whereNumber('id')->name('incidents.protect');

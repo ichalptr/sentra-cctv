@@ -42,7 +42,7 @@ class SecurityAccessTest extends TestCase
 
     public function test_dashboard_only_contains_assigned_cameras_without_admin_configuration(): void
     {
-        $user = User::factory()->create(['role' => 'manager', 'camera_permissions' => ['CAM-01', 'public:gunung-agung'], 'can_view_recordings' => true]);
+        $user = User::factory()->create(['role' => 'manager', 'camera_permissions' => ['CAM-01', 'public:semarang-thamrin'], 'can_view_recordings' => true]);
 
         $response = $this->actingAs($user)->get('/');
 
@@ -50,7 +50,7 @@ class SecurityAccessTest extends TestCase
             ->assertViewHas('boot', function (array $boot): bool {
                 return array_column($boot['cameras'], 'id') === ['CAM-01']
                     && array_column($boot['records'], 'id') === ['REC-ROAD-001']
-                    && array_column($boot['publicCameras'], 'id') === ['gunung-agung']
+                    && array_column($boot['publicCameras'], 'id') === ['semarang-thamrin']
                     && $boot['cameraSetup']['enabled'] === false && $boot['storage'] === null
                     && $boot['settings'] === [] && $boot['permissions']['manage'] === false;
             });

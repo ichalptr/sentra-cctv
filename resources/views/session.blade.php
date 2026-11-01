@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#fbf9f8">
     <title>{{ $setup ? 'Setup awal' : 'Masuk' }} — Sentra</title>
     <link rel="stylesheet" href="{{ asset('assets/security.css') }}?v=technolife-20261031">
-    <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-1">
+    <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-2">
 </head>
 <body class="auth-page">
 <main class="login-card">
