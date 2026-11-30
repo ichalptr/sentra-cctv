@@ -32,7 +32,7 @@ class UserAccessController extends Controller
         $user->forceFill($data)->save();
         SecurityAudit::record('user.created', (string) $user->id);
 
-        return redirect()->route('users.index')->with('status', 'Akun dibuat. Sampaikan kredensial melalui saluran internal yang aman, bukan chat publik.');
+        return redirect()->route('settings.users')->with('status', 'Akun dibuat. Sampaikan kredensial melalui saluran internal yang aman, bukan chat publik.');
     }
 
     public function update(Request $request, User $user): RedirectResponse
@@ -57,7 +57,7 @@ class UserAccessController extends Controller
             return redirect()->route('login')->with('status', 'Akun Anda diperbarui. Silakan masuk kembali.');
         }
 
-        return redirect()->route('users.index')->with('status', 'Akses diperbarui dan sesi Laravel pengguna dicabut. Jika pengguna memakai akun gateway terpisah, cabut atau ubah juga akses di gateway.');
+        return redirect()->route('settings.users')->with('status', 'Akses diperbarui dan sesi Laravel pengguna dicabut. Jika pengguna memakai akun gateway terpisah, cabut atau ubah juga akses di gateway.');
     }
 
     private function validated(Request $request, ?User $user = null): array

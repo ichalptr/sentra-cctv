@@ -29,6 +29,9 @@ class StorageController extends Controller
             'schedule' => ['required', 'date_format:H:i'],
             'automatic' => ['required', 'boolean'],
             'interval' => ['nullable', Rule::in([5, 15, 60, 1440])],
+            'daily_gb' => ['nullable', 'numeric', 'min:0.001', 'max:100000000'],
+            'allocation_gb' => ['nullable', 'numeric', 'min:0.001', 'max:100000000'],
+            'confirm_retention_reduction' => ['sometimes', 'boolean'],
         ]);
 
         $data['interval'] = $data['interval'] ?? 15;

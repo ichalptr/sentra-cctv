@@ -7,12 +7,13 @@
     <title>{{ $setup ? 'Setup awal' : 'Masuk' }} — Sentra</title>
     <link rel="stylesheet" href="{{ asset('assets/security.css') }}?v=technolife-20261031">
     <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-2">
+    <link rel="stylesheet" href="{{ asset('assets/sentra-brand.css') }}">
 </head>
 <body class="auth-page">
 <main class="login-card">
-    <div class="brand"><span class="brand-symbol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 3v6c0 5-5 8-8 10-3-2-8-5-8-10V6Z"/><path d="m8 12 3 3 5-6"/></svg></span><span><span class="brand-name">sentra<span>.</span></span><span class="brand-by">BY TECHNOLIFE</span></span></div>
-    <h1>{{ $setup ? 'Buat akun administrator' : 'Masuk ke workspace' }}</h1>
-    <p class="login-intro">{{ $setup ? 'Siapkan akses pertama ke Sentra. Gunakan password minimal 12 karakter.' : 'Pantau kamera dan tinjau kejadian kantor melalui satu workspace.' }}</p>
+    @include('sentra-brand')
+    <h1>{{ $setup ? 'Buat akun administrator' : 'Masuk ke Sentra' }}</h1>
+    <p class="login-intro">{{ $setup ? 'Siapkan akses pertama ke Sentra. Gunakan password minimal 12 karakter.' : 'Masuk untuk membuka pantauan kamera ruang security.' }}</p>
     @if(session('status'))<div class="status" role="status">{{ session('status') }}</div>@endif
     @if($errors->any())<div class="errors" role="alert">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif
     <form method="post" action="{{ $setup ? route('setup') : route('login') }}">@csrf

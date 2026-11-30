@@ -64,7 +64,7 @@ class SessionController extends Controller
         }$r->session()->regenerate();
         SecurityAudit::record('login.success');
 
-        return redirect()->intended(route('dashboard'));
+        return redirect()->intended(route('nvr.index'));
     }
 
     public function logout(Request $r)

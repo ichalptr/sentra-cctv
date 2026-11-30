@@ -1,16 +1,6 @@
-<!doctype html>
-<html lang="id">
-<head>
-    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Pengguna & akses — Sentra</title>
-    <link rel="stylesheet" href="{{ asset('assets/security.css') }}?v=technolife-20261031">
-    <link rel="stylesheet" href="{{ asset('assets/technolife.css') }}?v=20261101-2">
-</head>
-<body>
-<main class="access-shell">
-    <div class="access-heading"><div><h1>Pengguna & akses</h1><p>Atur siapa yang dapat memantau kamera dan membuka rekaman.</p></div><a class="secondary" href="{{ route('dashboard') }}">Kembali ke kamera</a></div>
-    @if(session('status'))<p class="status" role="status">{{ session('status') }}</p>@endif
-    @if($errors->any())<div class="errors" role="alert">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
+@extends('settings-shell')
+@section('settings-content')
+<div class="settings-access"><h2>Pengguna &amp; akses</h2>
     <p class="form-note">Administrator IT memiliki akses penuh. HRD dan Manager hanya dapat melihat kamera yang dicentang. Izin rekaman diberikan terpisah. Pengaturan ini berlaku di Sentra; akses langsung gateway harus diamankan oleh teknisi.</p>
     <section class="panel"><h2>Tambah pengguna</h2>
         <form method="post" action="{{ route('users.store') }}">@csrf
@@ -35,5 +25,5 @@
         @empty<tr><td colspan="4">Belum ada aktivitas tercatat.</td></tr>@endforelse
         </tbody></table></div>
     </section>
-</main>
-</body></html>
+</div>
+@endsection

@@ -13,4 +13,4 @@
     @endforeach
 </fieldset>
 <input type="hidden" name="can_view_recordings" value="0">
-<label class="checkbox-label"><input type="checkbox" name="can_view_recordings" value="1" @checked($account?->can_view_recordings)>Izinkan membuka rekaman dan arsip kamera yang ditugaskan</label>
+<label class="checkbox-label"><input type="checkbox" name="can_view_recordings" value="1" @checked($account?->can_view_recordings)>Izinkan membuka rekaman kamera yang ditugaskan</label>

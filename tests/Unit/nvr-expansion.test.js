@@ -1,0 +1,263 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { createCameraExpansion } from '../../public/assets/nvr-expansion.js';
+
+function fixture() {
+    const events = {};
+    const doc = { activeElement: null, addEventListener: (name, listener) => { events[name] = listener; } };
+    function element() {
+        const classes = new Set();
+        const attributes = new Map();
+        return {
+            classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) },
+            setAttribute: (key, value) => attributes.set(key, value),
+            removeAttribute: key => attributes.delete(key),
+            getAttribute: key => attributes.get(key),
+            focus() { doc.activeElement = this; },
+            closest: () => null,
+            getClientRects: () => [{}],
+        };
+    }
+    doc.body = element();
+    function camera() {
+        const tile = element();
+        const button = element();
+        const video = element();
+        video.currentTime = 45;
+        video.src = '/nvr-stream/nvr-244/1/sub/index.m3u8';
+        for (const method of ['play', 'pause', 'load']) video[method] = () => assert.fail(`Expansion must not call video.${method}`);
+        for (const method of ['append', 'appendChild', 'replaceChildren', 'remove']) tile[method] = () => assert.fail('Expansion must not move or replace media DOM');
+        tile.querySelectorAll = () => [video, button];
+        tile.contains = target => [tile, video, button].includes(target);
+        return { tile, button, video };
+    }
+    const controller = createCameraExpansion(doc);
+    return { doc, events, controller, camera };
+}
+
+test('enlarge and return preserve the media node and playback position', () => {
+    const { doc, controller, camera } = fixture();
+    const { tile, button, video } = camera();
+    button.focus();
+    controller.toggle(tile, button);
+    assert.equal(tile.classList.contains('is-expanded'), true);
+    assert.equal(button.textContent, 'Kembali ke grid');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.body.classList.contains('camera-expanded'), true);
+    video.currentTime = 48;
+    controller.toggle(tile, button);
+    assert.equal(tile.classList.contains('is-expanded'), false);
+    assert.equal(button.textContent, 'Perbesar');
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+    assert.equal(video.currentTime, 48);
+    assert.equal(video.src, '/nvr-stream/nvr-244/1/sub/index.m3u8');
+    assert.equal(doc.activeElement, button);
+});
+
+test('Escape closes enlargement and restores scrolling and focus', () => {
+    const { doc, events, controller, camera } = fixture();
+    const { tile, button } = camera();
+    button.focus();
+    controller.toggle(tile, button);
+    let prevented = false;
+    events.keydown({ key: 'Escape', preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(tile.getAttribute('aria-modal'), undefined);
+    assert.equal(doc.body.classList.contains('camera-expanded'), false);
+    assert.equal(doc.activeElement, button);
+    controller.close();
+});
+
+test('keyboard focus stays inside the expanded camera', () => {
+    const { doc, events, controller, camera } = fixture();
+    const { tile, button, video } = camera();
+    controller.toggle(tile, button);
+    events.keydown({ key: 'Tab', preventDefault() {} });
+    assert.equal(doc.activeElement, video);
+    events.keydown({ key: 'Tab', shiftKey: true, preventDefault() {} });
+    assert.equal(doc.activeElement, button);
+    events.focusin({ target: {} });
+    assert.equal(doc.activeElement, button);
+});
+
+test('opening another camera closes the previous enlargement', () => {
+    const { controller, camera } = fixture();
+    const first = camera();
+    const second = camera();
+    controller.toggle(first.tile, first.button);
+    controller.toggle(second.tile, second.button);
+    assert.equal(first.tile.classList.contains('is-expanded'), false);
+    assert.equal(first.button.getAttribute('aria-expanded'), 'false');
+    assert.equal(second.tile.classList.contains('is-expanded'), true);
+    controller.close();
+    assert.equal(second.tile.classList.contains('is-expanded'), false);
+});
+
+test('returning to grid restores stream quality, but page teardown does not restart video', () => {
+    const { controller, camera } = fixture();
+    const { tile, button } = camera();
+    let restored = 0;
+    controller.toggle(tile, button, () => { restored++; });
+    assert.equal(restored, 0);
+    controller.close();
+    assert.equal(restored, 1);
+    controller.toggle(tile, button, () => { restored++; });
+    controller.close(false);
+    assert.equal(restored, 1);
+});
+
+function playerFixture(initiallyHidden = false) {
+    const listeners = new Map();
+    const windowListeners = new Map();
+    const elements = new Map();
+    const sessions = [];
+    const timeouts = new Map();
+    const intervals = new Map();
+    let now = 1000;
+    let timerId = 0;
+    let doc;
+    function element() {
+        const children = new Map();
+        const handlers = {};
+        const classes = new Set();
+        const attributes = new Map();
+        return {
+            value: 'all', children: [], hidden: false, dataset: {}, currentTime: 0, paused: false,
+            classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c), toggle: (c, on) => on ? classes.add(c) : classes.delete(c) },
+            setAttribute: (k, v) => attributes.set(k, v), removeAttribute: k => attributes.delete(k),
+            getAttribute: k => attributes.get(k),
+            addEventListener: (k, fn) => { handlers[k] = fn; },
+            click() { handlers.click?.(); },
+            emit(name) { handlers[name]?.(); },
+            querySelector(selector) {
+                if (!children.has(selector)) children.set(selector, element());
+                return children.get(selector);
+            },
+            querySelectorAll: () => [],
+            closest: () => element(),
+            contains: () => true,
+            focus() { doc.activeElement = this; },
+            append(child) { this.children.push(child); },
+            replaceChildren() { this.children = []; },
+            add() {}, pause() {}, load() {},
+            play: () => Promise.resolve(),
+        };
+    }
+    doc = {
+        hidden: initiallyHidden, body: element(), activeElement: null,
+        querySelectorAll: () => [], createElement: element,
+        getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
+        addEventListener: (name, fn) => listeners.set(name, fn),
+    };
+    class Hls {
+        static isSupported() { return true; }
+        static Events = { MANIFEST_PARSED: 'manifest', ERROR: 'error' };
+        constructor() { this.destroyed = false; sessions.push(this); }
+        on() {}
+        loadSource(url) { this.url = url; }
+        attachMedia(video) { this.video = video; }
+        destroy() { this.destroyed = true; }
+    }
+    const source = readFileSync(new URL('../../public/assets/nvrs.js', import.meta.url), 'utf8').replace(/^import[^\n]+\n/, '');
+    runInNewContext(source, {
+        document: doc,
+        window: { Hls, SENTRA_NVR_CHANNELS: [1, 2, 3, 4].map(id => ({ id, nvr: 'nvr-244', nvrName: '244', name: `D${id}`, url: `/sub/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
+        createCameraExpansion: () => createCameraExpansion(doc),
+        Option: class {}, Date: class extends Date { static now() { return now; } },
+        setTimeout(fn, delay) { const id = ++timerId; timeouts.set(id, { fn, at: now + delay }); return id; },
+        clearTimeout: id => timeouts.delete(id),
+        setInterval(fn) { const id = ++timerId; intervals.set(id, fn); return id; },
+        clearInterval: id => intervals.delete(id),
+    });
+    return {
+        doc, listeners, windowListeners, elements, sessions,
+        visibility(hidden) { doc.hidden = hidden; listeners.get('visibilitychange')(); },
+        advance(ms) {
+            now += ms;
+            for (const [id, timer] of [...timeouts]) {
+                if (timer.at <= now && timeouts.has(id)) { timeouts.delete(id); timer.fn(); }
+            }
+            for (const fn of [...intervals.values()]) fn();
+        },
+    };
+}
+
+test('real player handlers keep substream on enlargement and reconnect only the selected HD camera', () => {
+    const { elements, sessions, listeners } = playerFixture();
+    const tile = elements.get('nvr-grid').children[0];
+    const video = sessions[0].video;
+    tile.querySelector('.expand-camera').click();
+    assert.equal(sessions.length, 4, 'enlargement must not open another stream');
+    assert.equal(sessions[0].destroyed, false);
+    tile.querySelector('.stream-quality').click();
+    assert.equal(sessions.length, 5);
+    assert.equal(sessions[4].url, '/main/1');
+    assert.equal(sessions[4].video, video);
+    assert.equal(sessions[0].destroyed, true);
+    assert.equal(sessions.slice(1, 4).every(session => !session.destroyed), true);
+    listeners.get('keydown')({ key: 'Escape', preventDefault() {} });
+    assert.equal(sessions.length, 6);
+    assert.equal(sessions[5].url, '/sub/1');
+    assert.equal(sessions[5].video, video);
+    assert.equal(sessions[4].destroyed, true);
+});
+
+test('Alt+Tab preserves all grid sessions even while the first video is loading', () => {
+    const f = playerFixture();
+    const tiles = [...f.elements.get('nvr-grid').children];
+    f.visibility(true);
+    f.advance(120000);
+    assert.equal(f.sessions.every(session => !session.destroyed), true);
+    f.visibility(false);
+    f.advance(10000);
+    assert.equal(f.sessions.length, 4);
+    assert.deepEqual(f.elements.get('nvr-grid').children, tiles);
+    assert.equal(f.sessions.every(session => !session.destroyed), true);
+    f.advance(26000);
+    assert.equal(f.sessions.every(session => session.destroyed), true, 'visible startup failures must still time out');
+});
+
+test('Alt+Tab preserves expanded main stream and does not trigger a stale watchdog', () => {
+    const f = playerFixture();
+    const tile = f.elements.get('nvr-grid').children[0];
+    tile.querySelector('.expand-camera').click();
+    tile.querySelector('.stream-quality').click();
+    const stream = f.sessions[4];
+    stream.video.currentTime = 20;
+    stream.video.emit('timeupdate');
+    f.visibility(true);
+    f.advance(120000);
+    f.visibility(false);
+    f.advance(1000);
+    assert.equal(f.sessions.length, 5);
+    assert.equal(stream.destroyed, false);
+    assert.equal(stream.url, '/main/1');
+    assert.equal(tile.classList.contains('is-expanded'), true);
+    assert.equal(tile.querySelector('.stream-quality').getAttribute('aria-pressed'), 'true');
+    f.advance(15000);
+    assert.equal(stream.destroyed, true, 'a genuine foreground stall must still be detected');
+});
+
+test('an initially hidden page starts streams on first visibility and cleans up on navigation', () => {
+    const f = playerFixture(true);
+    assert.equal(f.sessions.length, 0);
+    f.visibility(false);
+    assert.equal(f.sessions.length, 4);
+    f.windowListeners.get('pagehide')();
+    assert.equal(f.sessions.every(session => session.destroyed), true);
+    f.windowListeners.get('pageshow')({ persisted: true });
+    assert.equal(f.sessions.length, 8);
+    assert.equal(f.sessions.slice(4).every(session => !session.destroyed), true);
+});
+
+test('expanded camera does not intercept operating system or browser tab shortcuts', () => {
+    const { events, controller, camera } = fixture();
+    const { tile, button } = camera();
+    controller.toggle(tile, button);
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
+        events.keydown({ key: 'Tab', [modifier]: true, preventDefault() { assert.fail('Modified Tab must pass through'); } });
+    }
+    assert.equal(tile.classList.contains('is-expanded'), true);
+});

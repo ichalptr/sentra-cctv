@@ -2,7 +2,6 @@
 
 namespace App\Support;
 
-use App\Http\Controllers\WorkspaceController;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -14,10 +13,11 @@ class CctvStorage
 {
     public function settings(): array
     {
-        return json_decode(DB::table('workspace_settings')->where('key', 'storage_setup')->value('payload') ?? 'null', true) ?? [
+        return array_replace([
             'configured' => false, 'source' => 'demo', 'source_path' => '', 'destination' => 'test',
             'destination_path' => '', 'camera_name' => 'Kamera 1', 'retention' => 30, 'schedule' => '02:00', 'automatic' => false, 'interval' => 15,
-        ];
+            'daily_gb' => null, 'allocation_gb' => null,
+        ], json_decode(DB::table('workspace_settings')->where('key', 'storage_setup')->value('payload') ?? 'null', true) ?? []);
     }
 
     public function saveSetting(string $key, array $value): void
@@ -59,6 +59,11 @@ class CctvStorage
 
     public function configure(array $settings): array
     {
+        $previous = $this->settings();
+        if ($previous['configured'] && (int) $settings['retention'] < (int) $previous['retention'] && ! ($settings['confirm_retention_reduction'] ?? false)) {
+            throw ValidationException::withMessages(['confirm_retention_reduction' => 'Konfirmasikan pemendekan retensi. Salinan lama tanpa catatan kejadian dapat dihapus pada backup berikutnya.']);
+        }
+        unset($settings['confirm_retention_reduction']);
         if ($settings['source'] === 'folder' && DB::table('cameras')->where('key', '!=', 'CCTV-01')->get()->contains(fn ($camera) => (json_decode($camera->payload, true)['name'] ?? '') === $settings['camera_name'])) {
             throw ValidationException::withMessages(['camera_name' => 'Nama kamera sudah digunakan. Pilih nama yang berbeda.']);
         }
@@ -123,21 +128,78 @@ class CctvStorage
         $lastRun = json_decode(DB::table('workspace_settings')->where('key', 'backup_last_run')->value('payload') ?? 'null', true);
         $scheduler = json_decode(DB::table('workspace_settings')->where('key', 'scheduler_heartbeat')->value('payload') ?? 'null', true);
 
-        return ['settings' => $this->settings(), 'archives' => $archives, 'lastRun' => $lastRun,
+        return ['settings' => $this->settings(), 'capacity' => $this->capacity(), 'archives' => $archives, 'lastRun' => $lastRun,
             'schedulerActive' => isset($scheduler['at']) && now()->diffInSeconds(Carbon::parse($scheduler['at']), true) < 180,
             'schedulerSeenAt' => $scheduler['at'] ?? null];
+    }
+
+    public function capacity(?array $settings = null): array
+    {
+        $settings ??= $this->settings();
+        $meter = app(StorageCapacity::class);
+        $destination = $settings['configured'] ? realpath($settings['destination'] === 'test' ? config('cctv.test_backup_path') : $settings['destination_path']) : false;
+        $managed = $protected = 0;
+        if (! $destination || ! is_dir($destination)) {
+            return $meter->report(null, $settings);
+        }
+        try {
+            foreach (DB::table('video_archives')->where('destination_root', $destination)->whereNull('expired_at')->get() as $archive) {
+                $path = $this->path($archive);
+                clearstatcache(true, $path);
+                if (! is_file($path)) {
+                    continue;
+                }
+                $size = filesize($path);
+                if ($size === false) {
+                    throw new RuntimeException('Ukuran salinan tidak dapat dibaca.');
+                }
+                $managed += $size;
+                if ($this->protected($archive->record_key)) {
+                    $protected += $size;
+                }
+            }
+        } catch (RuntimeException) {
+            return $meter->report(null, $settings);
+        }
+
+        return $meter->report($meter->measure($destination), $settings, $managed, $protected);
+    }
+
+    private function expireBackups(array $settings, string $destination, array &$report): void
+    {
+        foreach (DB::table('video_archives')->where('destination_root', $destination)->whereNull('expired_at')->where('created_at', '<', now()->subDays((int) $settings['retention']))->get() as $archive) {
+            if ($this->protected($archive->record_key)) {
+                continue;
+            }
+            try {
+                $path = $this->path($archive);
+                if (is_file($path) && ! unlink($path)) {
+                    throw new RuntimeException('Gagal menghapus salinan kedaluwarsa.');
+                }
+                DB::table('video_archives')->where('id', $archive->id)->update(['expired_at' => now()]);
+                $report['expired']++;
+            } catch (\Throwable) {
+                $report['errors'][] = 'Retensi satu salinan gagal; periksa penyimpanan backup.';
+            }
+        }
     }
 
     private function sources(array $settings, string $source): array
     {
         if ($settings['source'] === 'demo') {
-            $controller = app(WorkspaceController::class);
-            $cameras = $controller->cameras();
+            $legacyRecords = ['CAM-01' => 'REC-ROAD-001', 'CAM-02' => 'REC-002', 'CAM-03' => 'REC-CROWD-003'];
+            $pilot = json_decode(DB::table('workspace_settings')->where('key', 'meva_demo')->value('payload') ?? '{}', true);
+            $files = [];
+            foreach (DB::table('cameras')->orderBy('key')->get() as $row) {
+                $camera = json_decode($row->payload, true);
+                if (empty($camera['online']) || empty($camera['video']) || ($row->key === 'CAM-05' && empty($pilot['enabled']))) {
+                    continue;
+                }
+                $files[] = ['path' => $source.DIRECTORY_SEPARATOR.basename($camera['video']),
+                    'camera' => $row->key, 'record' => $camera['recordId'] ?? $legacyRecords[$row->key] ?? null];
+            }
 
-            return collect($controller->recordings())->filter(fn ($r) => ! str_starts_with($r['id'], 'ARC-'))->map(fn ($r): array => [
-                'path' => $source.DIRECTORY_SEPARATOR.basename($cameras[$r['cam']]['video']),
-                'camera' => $cameras[$r['cam']]['id'], 'record' => $r['id'],
-            ])->all();
+            return $files;
         }
         $files = [];
         $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($source, \FilesystemIterator::SKIP_DOTS));
@@ -173,6 +235,7 @@ class CctvStorage
             if (! $this->inside(realpath($folder), $destination)) {
                 throw new RuntimeException('Folder salinan berada di luar tujuan yang dipilih.');
             }
+            $this->expireBackups($settings, $destination, $report);
             foreach ($this->sources($settings, $source) as $item) {
                 try {
                     $path = $item['path'];
@@ -208,6 +271,16 @@ class CctvStorage
                         $report['pending']++;
 
                         continue;
+                    }
+                    $capacity = $this->capacity($settings);
+                    if ($capacity['availableBytes'] === null || $capacity['availableBytes'] < $size) {
+                        $report['capacityBlocked'] = true;
+                        $report['pending']++;
+                        $report['errors'][] = $capacity['availableBytes'] === null
+                            ? 'Kapasitas tujuan belum dapat dibaca. Penyalinan baru ditahan; periksa koneksi dan izin penyimpanan.'
+                            : 'Ruang aman atau alokasi Sentra tidak cukup untuk file berikutnya. Penyalinan ditahan; retensi tidak diubah.';
+
+                        break;
                     }
                     $id = $existing->id ?? (string) Str::uuid();
                     $target = $folder.DIRECTORY_SEPARATOR.$id.'.mp4';
@@ -246,23 +319,9 @@ class CctvStorage
                     $report['errors'][] = basename($item['path']).': '.($error instanceof RuntimeException ? $error->getMessage() : 'Gagal memproses file. Periksa izin dan ruang penyimpanan.');
                 }
             }
-            // Only app-owned backup copies expire. Original/NVR files are never removed.
-            foreach (DB::table('video_archives')->whereNull('expired_at')->where('created_at', '<', now()->subDays((int) $settings['retention']))->get() as $archive) {
-                if ($this->protected($archive->record_key)) {
-                    continue;
-                }
-                try {
-                    $path = $this->path($archive);
-                    if (is_file($path) && ! unlink($path)) {
-                        throw new RuntimeException('Gagal menghapus salinan kedaluwarsa.');
-                    }
-                    DB::table('video_archives')->where('id', $archive->id)->update(['expired_at' => now()]);
-                    $report['expired']++;
-                } catch (\Throwable) {
-                    $report['errors'][] = 'Retensi satu salinan gagal; periksa penyimpanan backup.';
-                }
-            }
-            if ($report['errors']) {
+            if ($report['capacityBlocked'] ?? false) {
+                $report['status'] = 'blocked';
+            } elseif ($report['errors']) {
                 $report['status'] = 'failed';
             } elseif ($report['pending']) {
                 $report['status'] = 'pending';

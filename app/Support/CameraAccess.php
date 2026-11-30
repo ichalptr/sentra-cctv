@@ -8,14 +8,18 @@ class CameraAccess
 {
     public static function catalog(): array
     {
-        $cameras = DB::table('cameras')->orderBy('key')->get()->mapWithKeys(function (object $camera): array {
-            $payload = json_decode($camera->payload, true);
-
-            return [$camera->key => ($payload['name'] ?? $camera->key).' · rekaman/footage'];
-        })->all();
-        $cameras['gateway-01'] = 'Kamera kantor 1 · gateway';
-        foreach (PublicCameraCatalog::all() as $camera) {
-            $cameras['public:'.$camera['id']] = $camera['name'].' · publik';
+        $cameras = [];
+        $archiveKeys = DB::table('video_archives')->whereNull('expired_at')->where('record_key', 'like', 'ARC-%')
+            ->distinct()->pluck('camera_key');
+        foreach ($archiveKeys as $key) {
+            $cameras[$key] = $key.' · arsip playback';
+        }
+        $folder = DB::table('cameras')->where('key', 'CCTV-01')->value('payload');
+        if ($folder) {
+            $cameras['CCTV-01'] = (json_decode($folder, true)['name'] ?? 'CCTV-01').' · arsip playback';
+        }
+        foreach (app(NvrRegistry::class)->channels() as $channel) {
+            $cameras[$channel['id']] = $channel['name'].' · NVR kantor';
         }
 
         return $cameras;

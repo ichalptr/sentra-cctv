@@ -1,0 +1,290 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Support\NvrRegistry;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+class NvrIntegrationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function configuration(array $overrides = []): array
+    {
+        return array_replace(['name' => 'Lobi', 'http_port' => 80, 'rtsp_port' => 554,
+            'username' => 'viewer', 'password' => 'Test-only@Password:123', 'enabled' => true, 'channels' => [1, 2]], $overrides);
+    }
+
+    private function admin(): User
+    {
+        return User::factory()->create(['role' => 'admin', 'is_active' => true]);
+    }
+
+    public function test_guests_cannot_view_configuration_or_streams(): void
+    {
+        Http::preventStrayRequests();
+        $this->get('/nvr')->assertRedirect('/login');
+        $this->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertRedirect('/login');
+        $this->putJson('/nvr/nvr-244', $this->configuration())->assertUnauthorized();
+        $this->deleteJson('/nvr/nvr-244')->assertUnauthorized();
+        Http::assertNothingSent();
+    }
+
+    public function test_monitor_and_playback_use_separate_authorized_surfaces(): void
+    {
+        $user = User::factory()->create(['role' => 'manager', 'camera_permissions' => ['CAM-01'], 'can_view_recordings' => false]);
+        $this->actingAs($user)->get('/')->assertOk()->assertSee('Pantauan langsung')->assertDontSee('Password NVR');
+        $this->get('/nvr/playback')->assertForbidden();
+        $this->get('/settings')->assertForbidden();
+
+        $user->can_view_recordings = true;
+        $user->save();
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-244', $this->configuration());
+        $user->camera_permissions = ['nvr-244-d1'];
+        $user->save();
+        $this->fakeIndex();
+        $this->get('/nvr/playback')->assertOk()->assertSee('01/01/2026 12:00:00')->assertDontSee('<select', false)->assertSee('Lobi · D1')->assertDontSee('Lobi · D2')->assertDontSee('playback.asp');
+        $this->get('/nvr/playback?camera=nvr-244-d2&start=2026-01-01T12:00')->assertNotFound();
+        $page = $this->get('/nvr/playback?camera=nvr-244-d1&start=2026-01-01T12:00')->assertOk()->assertSee('recording-player');
+        $url = $page->viewData('url');
+        Http::fake(['127.0.0.1:8898/*' => Http::response("#EXTM3U\nsegment.mp4")]);
+        $this->get($url)->assertOk()->assertSee('segment.mp4');
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/rec-nvr-244-d1-20260101T050000Z-20260101T050500Z-'));
+        $user->can_view_recordings = false;
+        $user->save();
+        $this->get(str_replace('index.m3u8', 'segment.mp4', $url))->assertForbidden();
+        $this->actingAs($this->admin());
+        $this->get('/settings')->assertOk()->assertSee('Pilih semua kamera')->assertSee('Reset konfigurasi');
+    }
+
+    private function fakeIndex(): void
+    {
+        $item = '<matchList><searchMatchItem><trackID>101</trackID><timeSpan><startTime>2026-01-01T05:00:00Z</startTime></timeSpan></searchMatchItem></matchList>';
+        Http::preventStrayRequests();
+        Http::fake(['*/ISAPI/ContentMgmt/search' => Http::sequence()
+            ->push('<CMSearchResult xmlns="urn:test"><responseStatusStrg>MORE</responseStatusStrg><numOfMatches>53</numOfMatches>'.$item.'</CMSearchResult>')
+            ->push('<CMSearchResult><responseStatusStrg>NO MATCHES</responseStatusStrg><numOfMatches>0</numOfMatches></CMSearchResult>')]);
+    }
+
+    public function test_empty_index_and_permission_failure_do_not_offer_invented_dates(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-244', $this->configuration());
+        Http::preventStrayRequests();
+        Http::fake(['*/ISAPI/ContentMgmt/search' => Http::sequence()
+            ->push('<CMSearchResult><responseStatusStrg>NO MATCHES</responseStatusStrg><numOfMatches>0</numOfMatches></CMSearchResult>')
+            ->push('', 403)]);
+        $this->actingAs($this->admin())->get('/nvr/playback?camera=nvr-244-d1')
+            ->assertOk()->assertSee('Tidak ada rekaman')->assertDontSee('datetime-local');
+        $this->get('/nvr/playback?camera=nvr-244-d2')->assertOk()->assertSee('akses pencarian rekaman')->assertDontSee('datetime-local');
+    }
+
+    public function test_oldest_timestamp_is_the_default_and_older_bookmark_is_rejected(): void
+    {
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration());
+        $this->fakeIndex();
+        $this->actingAs($this->admin())->get('/nvr/playback?camera=nvr-244-d1&start=2026-01-01T11:59')
+            ->assertOk()->assertSee('di luar periode')->assertSee('value="2026-01-01T12:00:00"', false)->assertDontSee('recording-player');
+    }
+
+    public static function roles(): array
+    {
+        return [['manager'], ['hrd']];
+    }
+
+    #[DataProvider('roles')]
+    public function test_non_admins_cannot_change_nvr_credentials(string $role): void
+    {
+        $user = User::factory()->create(['role' => $role, 'is_active' => true]);
+        $this->actingAs($user)->putJson('/nvr/nvr-244', $this->configuration())->assertForbidden();
+        $this->assertDatabaseMissing('workspace_settings', ['key' => 'nvr-244']);
+    }
+
+    public function test_admin_saves_encrypted_password_and_blank_preserves_it_without_exposing_secrets(): void
+    {
+        $this->actingAs($this->admin())->put('/nvr/nvr-244', $this->configuration())->assertRedirect('/settings');
+        $payload = DB::table('workspace_settings')->where('key', 'nvr-244')->value('payload');
+        $this->assertStringNotContainsString('Test-only@Password:123', $payload);
+        $stored = json_decode($payload, true);
+        $this->assertSame('Test-only@Password:123', Crypt::decryptString($stored['secret']));
+        $this->put('/nvr/nvr-244', $this->configuration(['password' => '', 'name' => 'Pintu masuk']))->assertRedirect('/settings');
+        $this->assertSame($stored['secret'], app(NvrRegistry::class)->find('nvr-244')['secret']);
+        $this->get('/settings')->assertOk()->assertSee('Pintu masuk')->assertDontSee('Test-only@Password:123')->assertDontSee($stored['secret']);
+    }
+
+    public function test_admin_reset_restores_defaults_only_for_selected_nvr_and_revokes_streams(): void
+    {
+        Http::preventStrayRequests();
+        $registry = app(NvrRegistry::class);
+        $defaults = $registry->find('nvr-244');
+        $registry->save('nvr-244', $this->configuration(['http_port' => 8001, 'rtsp_port' => 10554, 'channels' => [3, 4]]));
+        $registry->save('nvr-150', $this->configuration(['channels' => [32]]));
+        $otherNvr = $registry->find('nvr-150');
+        $gatewaySecret = $registry->readSecret();
+
+        $this->actingAs($this->admin())->delete('/nvr/nvr-244')->assertRedirect('/settings')->assertSessionHas('status');
+
+        $this->assertDatabaseMissing('workspace_settings', ['key' => 'nvr-244']);
+        $this->assertSame($defaults, $registry->find('nvr-244'));
+        $this->assertSame($otherNvr, $registry->find('nvr-150'));
+        $this->assertSame($gatewaySecret, $registry->readSecret());
+        $this->assertSame(['nvr-150-d32-main', 'nvr-150-d32-sub'], array_values(array_filter(array_keys(json_decode($registry->gatewayConfiguration(), true)['paths']), fn ($key) => ! str_starts_with($key, '~'))));
+        $this->get('/nvr-stream/nvr-244/3/sub/index.m3u8')->assertNotFound();
+        $this->get('/nvr-stream/nvr-244/3/main/segment1.mp4')->assertNotFound();
+        Http::assertNothingSent();
+    }
+
+    #[DataProvider('roles')]
+    public function test_non_admin_cannot_reset_saved_configuration(string $role): void
+    {
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-244', $this->configuration());
+        $before = $registry->find('nvr-244');
+        $user = User::factory()->create(['role' => $role, 'is_active' => true]);
+
+        $this->actingAs($user)->deleteJson('/nvr/nvr-244')->assertForbidden();
+
+        $this->assertSame($before, $registry->find('nvr-244'));
+    }
+
+    public function test_reset_rejects_unknown_target_without_deleting_other_settings(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $secret = $registry->readSecret();
+
+        $this->actingAs($this->admin())->deleteJson('/nvr/nvr_gateway_secret')->assertNotFound();
+
+        $this->assertSame($secret, $registry->readSecret());
+    }
+
+    public function test_all_channels_can_be_saved_for_sixteen_and_thirty_two_channel_nvrs(): void
+    {
+        $this->actingAs($this->admin());
+        foreach (['nvr-244' => 16, 'nvr-150' => 32] as $nvr => $count) {
+            $this->put('/nvr/'.$nvr, $this->configuration(['channels' => range(1, $count)]))->assertRedirect('/settings');
+            $this->assertSame(range(1, $count), app(NvrRegistry::class)->find($nvr)['channels']);
+        }
+        $this->putJson('/nvr/nvr-244', $this->configuration(['channels' => []]))->assertUnprocessable()->assertJsonValidationErrors('channels');
+        $this->assertCount(16, app(NvrRegistry::class)->find('nvr-244')['channels']);
+    }
+
+    public function test_invalid_nvr_target_channels_and_missing_credentials_are_rejected(): void
+    {
+        $this->actingAs($this->admin());
+        $this->putJson('/nvr/nvr-250', $this->configuration())->assertNotFound();
+        $this->putJson('/nvr/nvr-244', $this->configuration(['password' => null]))->assertUnprocessable()->assertJsonValidationErrors('password');
+        $this->putJson('/nvr/nvr-244', $this->configuration(['channels' => [17]]))->assertUnprocessable()->assertJsonValidationErrors('channels.0');
+        $this->putJson('/nvr/nvr-244', $this->configuration(['channels' => [1, 1]]))->assertUnprocessable()->assertJsonValidationErrors('channels.0');
+        $this->putJson('/nvr/nvr-244', $this->configuration(['rtsp_port' => 65536]))->assertUnprocessable()->assertJsonValidationErrors('rtsp_port');
+    }
+
+    public function test_host_and_secret_injection_are_ignored_and_names_are_escaped(): void
+    {
+        $this->actingAs($this->admin())->put('/nvr/nvr-244', $this->configuration([
+            'name' => '<script>alert(1)</script>', 'host' => '169.254.169.254', 'secret' => 'attacker',
+        ]))->assertRedirect('/settings');
+        $this->assertSame('10.10.20.244', app(NvrRegistry::class)->find('nvr-244')['host']);
+        $this->get('/nvr')->assertOk()->assertDontSee('<script>alert(1)</script>', false);
+    }
+
+    public function test_only_assigned_channels_are_listed_and_streams_enforce_permissions(): void
+    {
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration());
+        $user = User::factory()->create(['role' => 'manager', 'is_active' => true, 'camera_permissions' => ['nvr-244-d1']]);
+        Http::preventStrayRequests();
+        $this->actingAs($user)->get('/nvr')->assertOk()->assertViewHas('channels', fn ($channels) => array_column($channels, 'id') === ['nvr-244-d1'])->assertDontSee('Password NVR');
+        $this->get('/nvr-stream/nvr-244/2/sub/index.m3u8')->assertForbidden();
+        $this->get('/nvr-stream/nvr-244/2/main/segment1.mp4')->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_authorized_playlist_and_segments_stay_on_protected_routes(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-244', $this->configuration());
+        $password = $registry->readSecret();
+        Http::preventStrayRequests();
+        Http::fake([
+            'http://127.0.0.1:8898/nvr-244-d1-sub/index.m3u8' => Http::response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=512000\nstream.m3u8\n"),
+            'http://127.0.0.1:8898/nvr-244-d1-sub/stream.m3u8' => Http::response("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nsegment1.mp4\n"),
+            'http://127.0.0.1:8898/nvr-244-d1-sub/segment1.mp4' => Http::response('test-video-bytes'),
+        ]);
+        $this->actingAs($this->admin());
+        $this->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertOk()->assertHeader('Content-Type', 'application/vnd.apple.mpegurl')->assertDontSee($password);
+        $this->get('/nvr-stream/nvr-244/1/sub/stream.m3u8')->assertOk()->assertSee('init.mp4');
+        $this->get('/nvr-stream/nvr-244/1/sub/segment1.mp4')->assertOk()->assertContent('test-video-bytes');
+        Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Bearer '.$password));
+        Http::assertSentCount(3);
+    }
+
+    public static function invalidUris(): array
+    {
+        return [['https://other.example/segment.mp4'], ['../nvr-251/segment.mp4'], ['//127.0.0.1:8898/segment.mp4'], ['segment.mp4?password=secret']];
+    }
+
+    #[DataProvider('invalidUris')]
+    public function test_upstream_playlist_cannot_bypass_channel_authorization(string $uri): void
+    {
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration());
+        Http::preventStrayRequests();
+        Http::fake(['http://127.0.0.1:8898/nvr-244-d1-sub/index.m3u8' => Http::response("#EXTM3U\n#EXT-X-MAP:URI=\"$uri\"\n")]);
+        $this->actingAs($this->admin())->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertStatus(502)->assertDontSee($uri, false);
+        Http::assertSentCount(1);
+    }
+
+    public function test_disabled_or_removed_channel_stops_access_before_gateway_request(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-244', $this->configuration(['enabled' => false]));
+        Http::preventStrayRequests();
+        $this->actingAs($this->admin())->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertNotFound();
+        $registry->save('nvr-244', $this->configuration(['channels' => [2]]));
+        $this->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertNotFound();
+        Http::assertNothingSent();
+    }
+
+    public function test_gateway_failures_do_not_expose_upstream_credentials_or_redirects(): void
+    {
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration());
+        Http::preventStrayRequests();
+        Http::fake(['http://127.0.0.1:8898/nvr-244-d1-sub/index.m3u8' => Http::response('rtsp://viewer:password@10.10.20.244', 302, ['Location' => 'http://other.example'])]);
+        $this->actingAs($this->admin())->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertStatus(502)->assertDontSee('rtsp://')->assertHeaderMissing('Location');
+        Http::assertSentCount(1);
+    }
+
+    public function test_gateway_configuration_uses_only_enabled_channels_with_encoded_credentials(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-244', $this->configuration(['channels' => [1], 'rtsp_port' => 10554]));
+        $configuration = json_decode($registry->gatewayConfiguration(), true);
+        $this->assertSame(['nvr-244-d1-main', 'nvr-244-d1-sub'], array_slice(array_keys($configuration['paths']), 0, 2));
+        $this->assertSame('rtsp://viewer:Test-only%40Password%3A123@10.10.20.244:10554/Streaming/Channels/102', $configuration['paths']['nvr-244-d1-sub']['source']);
+        $playback = array_key_last($configuration['paths']);
+        $this->assertMatchesRegularExpression($playback.'~', 'rec-nvr-244-d1-20260101T000000Z-20260101T000500Z-1234567890abcdef');
+        $this->assertStringEndsWith('/Streaming/tracks/101/?starttime=$G1&endtime=$G2', $configuration['paths'][$playback]['source']);
+        $this->assertTrue($configuration['paths']['nvr-244-d1-sub']['sourceOnDemand']);
+        $this->assertFalse($configuration['paths']['nvr-244-d1-sub']['record']);
+        $this->assertSame('127.0.0.1:8898', $configuration['hlsAddress']);
+        $this->assertSame($registry->readSecret(), $configuration['hlsCDNSecret']);
+        $this->assertSame(['127.0.0.1'], $configuration['authInternalUsers'][0]['ips']);
+        $this->assertSame([['action' => 'read', 'path' => '']], $configuration['authInternalUsers'][0]['permissions']);
+        $this->assertFalse($configuration['api']);
+        $this->assertSame(6, count($registry->administrative()));
+    }
+
+    public function test_connection_failure_returns_unavailable_without_internal_error(): void
+    {
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration());
+        Http::preventStrayRequests();
+        Http::fake(['http://127.0.0.1:8898/nvr-244-d1-sub/index.m3u8' => Http::failedConnection()]);
+        $this->actingAs($this->admin())->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertStatus(503)->assertSee('Gateway belum tersedia');
+        Http::assertSentCount(1);
+    }
+}
