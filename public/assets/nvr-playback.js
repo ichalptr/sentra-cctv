@@ -32,7 +32,9 @@ function begin() {
 if (window.Hls?.isSupported()) {
     player = new Hls({ manifestLoadingTimeOut: 30000, manifestLoadingMaxRetry: 0, startPosition: 0 });
     player.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) fail(data.type === Hls.ErrorTypes.MEDIA_ERROR ? codecError : unavailable);
+        if (!data.fatal) return;
+        const messages = {401: 'Sesi berakhir. Masuk kembali ke Sentra.', 403: 'Anda tidak memiliki akses rekaman ini.', 503: 'Gateway video kantor belum tersedia.'};
+        fail(messages[data.response?.code] || (data.type === Hls.ErrorTypes.MEDIA_ERROR ? codecError : unavailable));
     });
     player.on(Hls.Events.MANIFEST_PARSED, begin);
     player.loadSource(video.dataset.src);

@@ -18,7 +18,7 @@ class EnsureActiveUser
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            return $request->expectsJson()
+            return ($request->expectsJson() || $request->is('nvr-stream/*', 'nvr-recording/*'))
                 ? response()->json(['message' => 'Akun tidak aktif. Hubungi Administrator IT.'], 401)
                 : redirect()->route('login')->withErrors(['email' => 'Akun tidak aktif. Hubungi Administrator IT.']);
         }

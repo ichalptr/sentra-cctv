@@ -30,7 +30,7 @@ class NvrIntegrationTest extends TestCase
     {
         Http::preventStrayRequests();
         $this->get('/nvr')->assertRedirect('/login');
-        $this->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertRedirect('/login');
+        $this->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertUnauthorized();
         $this->putJson('/nvr/nvr-244', $this->configuration())->assertUnauthorized();
         $this->deleteJson('/nvr/nvr-244')->assertUnauthorized();
         Http::assertNothingSent();
@@ -49,14 +49,18 @@ class NvrIntegrationTest extends TestCase
         $registry->save('nvr-244', $this->configuration());
         $user->camera_permissions = ['nvr-244-d1'];
         $user->save();
+        $this->travelTo(new \DateTimeImmutable('2026-11-30T10:00:00+07:00'));
         $this->fakeIndex();
-        $this->get('/nvr/playback')->assertOk()->assertSee('01/01/2026 12:00:00')->assertDontSee('<select', false)->assertSee('Lobi · D1')->assertDontSee('Lobi · D2')->assertDontSee('playback.asp');
-        $this->get('/nvr/playback?camera=nvr-244-d2&start=2026-01-01T12:00')->assertNotFound();
-        $page = $this->get('/nvr/playback?camera=nvr-244-d1&start=2026-01-01T12:00')->assertOk()->assertSee('recording-player');
+        $this->get('/nvr/playback')->assertOk()->assertSee('06/11/2026 17:23:47')->assertDontSee('<select', false)->assertSee('Lobi · D1')->assertDontSee('Lobi · D2')->assertDontSee('playback.asp');
+        Http::assertSent(fn ($request) => str_contains($request->body(), '<endTime>2026-11-06T17:23:46Z</endTime>'));
+        $this->get('/nvr/playback?camera=nvr-244-d2&start=2026-11-06T17:23:47')->assertNotFound();
+        $page = $this->get('/nvr/playback?camera=nvr-244-d1&start=2026-11-06T17:23:47')->assertOk()->assertSee('recording-player');
         $url = $page->viewData('url');
         Http::fake(['127.0.0.1:8898/*' => Http::response("#EXTM3U\nsegment.mp4")]);
+        $this->get(preg_replace('~/[a-f0-9]{16}/index~', '/0000000000000000/index', $url))->assertNotFound();
+        $this->assertDatabaseHas('security_audit_logs', ['user_id' => $user->id, 'action' => 'playback.requested', 'target' => 'nvr-244-d1 2026-11-06 10:23:47 UTC']);
         $this->get($url)->assertOk()->assertSee('segment.mp4');
-        Http::assertSent(fn ($request) => str_contains($request->url(), '/rec-nvr-244-d1-20260101T050000Z-20260101T050500Z-'));
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/rec-nvr-244-d1-20261106T172347Z-20261106T172847Z-'));
         $user->can_view_recordings = false;
         $user->save();
         $this->get(str_replace('index.m3u8', 'segment.mp4', $url))->assertForbidden();
@@ -64,12 +68,14 @@ class NvrIntegrationTest extends TestCase
         $this->get('/settings')->assertOk()->assertSee('Pilih semua kamera')->assertSee('Reset konfigurasi');
     }
 
-    private function fakeIndex(): void
+    private function fakeIndex(string $wireStart = '2026-11-06T17:23:47Z'): void
     {
-        $item = '<matchList><searchMatchItem><trackID>101</trackID><timeSpan><startTime>2026-01-01T05:00:00Z</startTime></timeSpan></searchMatchItem></matchList>';
+        $item = '<matchList><searchMatchItem><trackID>101</trackID><timeSpan><startTime>'.$wireStart.'</startTime></timeSpan></searchMatchItem></matchList>';
         Http::preventStrayRequests();
         Http::fake(['*/ISAPI/ContentMgmt/search' => Http::sequence()
+            ->push('', 401, ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'])
             ->push('<CMSearchResult xmlns="urn:test"><responseStatusStrg>MORE</responseStatusStrg><numOfMatches>53</numOfMatches>'.$item.'</CMSearchResult>')
+            ->push('', 401, ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'])
             ->push('<CMSearchResult><responseStatusStrg>NO MATCHES</responseStatusStrg><numOfMatches>0</numOfMatches></CMSearchResult>')]);
     }
 
@@ -79,7 +85,9 @@ class NvrIntegrationTest extends TestCase
         $registry->save('nvr-244', $this->configuration());
         Http::preventStrayRequests();
         Http::fake(['*/ISAPI/ContentMgmt/search' => Http::sequence()
+            ->push('', 401, ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'])
             ->push('<CMSearchResult><responseStatusStrg>NO MATCHES</responseStatusStrg><numOfMatches>0</numOfMatches></CMSearchResult>')
+            ->push('', 401, ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'])
             ->push('', 403)]);
         $this->actingAs($this->admin())->get('/nvr/playback?camera=nvr-244-d1')
             ->assertOk()->assertSee('Tidak ada rekaman')->assertDontSee('datetime-local');
@@ -90,8 +98,42 @@ class NvrIntegrationTest extends TestCase
     {
         app(NvrRegistry::class)->save('nvr-244', $this->configuration());
         $this->fakeIndex();
-        $this->actingAs($this->admin())->get('/nvr/playback?camera=nvr-244-d1&start=2026-01-01T11:59')
-            ->assertOk()->assertSee('di luar periode')->assertSee('value="2026-01-01T12:00:00"', false)->assertDontSee('recording-player');
+        $this->actingAs($this->admin())->get('/nvr/playback?camera=nvr-244-d1&start=2026-11-06T17:23:46')
+            ->assertOk()->assertSee('di luar periode')->assertSee('value="2026-11-06T17:23:47"', false)->assertDontSee('recording-player');
+    }
+
+    public function test_unadjusted_nvr_preserves_utc_index_and_rtsp_time_across_midnight(): void
+    {
+        $this->travelTo(new \DateTimeImmutable('2026-11-30T10:00:00+07:00'));
+        app(NvrRegistry::class)->save('nvr-254', $this->configuration());
+        $this->fakeIndex();
+        $page = $this->actingAs($this->admin())->get('/nvr/playback?camera=nvr-254-d1&start=2026-11-07T00:23:47');
+        $page->assertOk()->assertSee('07/11/2026 00:23:47 WIB')->assertSee('recording-player');
+        Http::fake(['127.0.0.1:8898/*' => Http::response("#EXTM3U\nsegment.mp4")]);
+        $this->get($page->viewData('url'))->assertOk();
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/rec-nvr-254-d1-20261106T172347Z-20261106T172847Z-'));
+    }
+
+    public static function localRecordingClocks(): array
+    {
+        return [
+            ['nvr-200', '2026-11-14T16:54:58', '14/11/2026 16:54:58', '20261114T165458Z', '20261114T165958Z'],
+            ['nvr-251', '2026-11-01T20:25:34', '01/11/2026 20:25:34', '20261101T202534Z', '20261101T203034Z'],
+            ['nvr-150', '2026-11-20T23:59:58', '20/11/2026 23:59:58', '20261120T235958Z', '20261121T000458Z'],
+        ];
+    }
+
+    #[DataProvider('localRecordingClocks')]
+    public function test_playback_uses_the_recorder_wall_clock(string $nvr, string $start, string $label, string $wireStart, string $wireEnd): void
+    {
+        $this->travelTo(new \DateTimeImmutable('2026-11-30T10:00:00+07:00'));
+        app(NvrRegistry::class)->save($nvr, $this->configuration());
+        $this->fakeIndex($start.'Z');
+        $page = $this->actingAs($this->admin())->get('/nvr/playback?camera='.$nvr.'-d1&start='.$start);
+        $page->assertOk()->assertSee($label.' WIB')->assertSee('value="'.$start.'"', false)->assertSee('recording-player');
+        Http::fake(['127.0.0.1:8898/*' => Http::response("#EXTM3U\nsegment.mp4")]);
+        $this->get($page->viewData('url'))->assertOk();
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/rec-'.$nvr.'-d1-'.$wireStart.'-'.$wireEnd.'-'));
     }
 
     public static function roles(): array

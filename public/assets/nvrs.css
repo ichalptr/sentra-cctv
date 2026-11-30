@@ -31,19 +31,40 @@ h3 { font-size: 16px }
 .page-head { justify-content: space-between; margin-bottom: 19px }
 .page-head p, .source-section p, .blank p { color: var(--muted); margin-top: 6px }
 .total { color: var(--muted); font-size: 13px }
+.live-station { display: flex; flex-direction: column; min-height: 100dvh; background: #181c20 }
+.live-station main { flex: 1; display: flex; flex-direction: column; width: 100%; max-width: none; margin: 0; padding: 0 }
+.live-station .monitor { flex: 1; border-radius: 0; padding: 0 3px 3px }
+.monitor .toolbar h1 { font-size: 17px; letter-spacing: -.025em }
+.monitor .pager { margin-left: auto }
 .monitor { background: #181c20; color: #f6f6f5; border-radius: 12px; overflow: hidden; padding: 0 8px 8px }
-.toolbar { padding: 11px 7px; justify-content: space-between; flex-wrap: wrap }
+.toolbar { padding: 6px 9px; justify-content: flex-start; flex-wrap: wrap }
 .toolbar label { display: flex; align-items: center; gap: 10px; color: #d2d4d6; font-size: 13px }
 .toolbar select, .monitor button { background: #2c3239; color: #f5f6f7; border-color: #495057 }
 .toolbar select { max-width: 58vw; font-weight: 600 }
 .pager { font-size: 13px; color: #d3d5d8; gap: 5px }
 .pager span { margin-right: 8px }
-.grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+.grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 3px }
 .tile { min-width: 0; background: #242a30; border-radius: 6px; overflow: hidden; border: 1px solid #393f43 }
 .video-wrap { position: relative; width: 100%; aspect-ratio: 16/9; background: #080a0c }
 .video-wrap video { width: 100%; height: 100%; object-fit: contain; display: block }
+.tile:not(.is-expanded) video:not(:fullscreen) { object-fit: cover }
 .video-notice { position: absolute; inset: 0; display: grid; justify-items: center; align-content: center; gap: 10px; text-align: center; background: #12161b; color: #dadddf; padding: 12px; font-size: 14px }
 .tile footer { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; gap: 8px }
+.tile:not(.is-expanded) footer { padding: 3px 6px; gap: 4px }
+.tile:not(.is-expanded) footer > div:first-child { min-width: 0 }
+.tile:not(.is-expanded) footer strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tile:not(.is-expanded) footer button { padding: 3px 7px }
+@media(min-width:721px) and (min-height:520px) {
+    .live-station { height: 100dvh }
+    .live-station main { min-height: 0 }
+    .monitor { display: flex; flex-direction: column }
+    .monitor.has-channels .grid { flex: 1; min-height: 0; grid-template-rows: repeat(3,minmax(0,1fr)) }
+    .tile:not(.is-expanded) { display: grid; grid-template-rows: minmax(0,1fr) auto }
+    .tile:not(.is-expanded) .video-wrap { height: 100%; min-height: 0; aspect-ratio: auto }
+    .tile:not(.is-expanded) footer > div:first-child { display: flex; align-items: baseline; gap: 8px; overflow: hidden }
+    .tile:not(.is-expanded) .stream-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+    .tile:not(.is-expanded) footer strong { flex-shrink: 0; max-width: 62% }
+}
 .tile footer strong { display: block; overflow-wrap: anywhere; font-size: 14px }
 .stream-state { font-size: 12px; color: #c2c8cd }
 .stream-state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #a7aeb4; margin-right: 6px }
@@ -83,7 +104,8 @@ h3 { font-size: 16px }
 .guide p { margin-top: 10px }
 @media(max-width:720px) {
     main { padding-top: 18px }
-    .grid,.review { grid-template-columns: 1fr }
+    .grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
+    .review { grid-template-columns: 1fr }
     .fields { grid-template-columns: repeat(2,minmax(0,1fr)) }
     .is-expanded footer,.form-actions { flex-wrap: wrap }
     .location { display: none }
@@ -91,7 +113,9 @@ h3 { font-size: 16px }
 }
 @media(max-width:420px) {
     .fields { grid-template-columns: 1fr }
-    .toolbar, .page-head { align-items: start; flex-direction: column }
+    .page-head { align-items: start; flex-direction: column }
+    .monitor .toolbar h1 { width: 100% }
+    .grid { grid-template-columns: 1fr }
     .pager { align-self: flex-end }
     .station-nav { padding-inline: 10px }
     .identity span { max-width: 90px; overflow: hidden; text-overflow: ellipsis }

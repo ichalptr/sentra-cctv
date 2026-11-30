@@ -63,6 +63,7 @@ class UserAccessController extends Controller
     private function validated(Request $request, ?User $user = null): array
     {
         $request->merge(['email' => strtolower(trim((string) $request->input('email')))]);
+        $visible = array_keys(CameraAccess::catalog());
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'email' => ['required', 'email', 'max:190', Rule::unique('users')->ignore($user?->id)],
@@ -71,9 +72,10 @@ class UserAccessController extends Controller
             'is_active' => ['required', 'boolean'],
             'can_view_recordings' => ['required', 'boolean'],
             'camera_permissions' => ['sometimes', 'array', 'max:200'],
-            'camera_permissions.*' => ['string', 'distinct', Rule::in(array_keys(CameraAccess::catalog()))],
+            'camera_permissions.*' => ['string', 'distinct', Rule::in($visible)],
         ]);
-        $data['camera_permissions'] = $data['camera_permissions'] ?? [];
+        $hidden = array_diff($user?->camera_permissions ?? [], $visible);
+        $data['camera_permissions'] = array_values(array_unique(array_merge($data['camera_permissions'] ?? [], $hidden)));
 
         return $data;
     }

@@ -73,6 +73,22 @@ class SecurityAccessTest extends TestCase
         $this->assertStringNotContainsString($data['password'], DB::table('security_audit_logs')->get()->toJson());
     }
 
+    public function test_edit_preserves_access_to_a_channel_hidden_while_its_nvr_is_offline(): void
+    {
+        $admin = User::factory()->create();
+        $user = User::factory()->create(['role' => 'manager', 'camera_permissions' => ['nvr-244-d3']]);
+        $data = array_replace($this->accountData(), ['email' => $user->email]);
+        $this->actingAs($admin)->patch('/users/'.$user->id, $data)->assertRedirect('/settings/users');
+        $this->assertEqualsCanonicalizing(['CCTV-01', 'nvr-244-d3'], $user->fresh()->camera_permissions);
+    }
+
+    public function test_default_seed_leaves_setup_available(): void
+    {
+        $this->seed();
+        $this->assertDatabaseCount('users', 0);
+        $this->get('/setup')->assertOk();
+    }
+
     public static function invalidAccounts(): array
     {
         return [

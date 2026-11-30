@@ -4,12 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Support\NvrRecordingIndex;
 use App\Support\NvrRegistry;
+use App\Support\SecurityAudit;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 
@@ -69,8 +71,11 @@ class NvrController extends Controller
                     $start = $chosen;
                     $end = min($start->timestamp + 300, $now->timestamp);
                     $duration = $end - $start->timestamp;
+                    $session = bin2hex(random_bytes(8));
+                    Cache::put('recording:v2:'.$user->id.':'.$session, [$camera['nvr'], $camera['channel'], $start->timestamp, $end], now()->addMinutes(20));
+                    SecurityAudit::record('playback.requested', $camera['id'].' '.gmdate('Y-m-d H:i:s', $start->timestamp).' UTC');
                     $url = route('nvr.recording', ['nvr' => $camera['nvr'], 'channel' => $camera['channel'],
-                        'start' => $start->timestamp, 'end' => $end, 'session' => bin2hex(random_bytes(8)), 'file' => 'index.m3u8']);
+                        'start' => $start->timestamp, 'end' => $end, 'session' => $session, 'file' => 'index.m3u8']);
                 }
             }
         }
@@ -120,7 +125,11 @@ class NvrController extends Controller
         $row = $registry->find($nvr);
         abort_unless($row['enabled'] && $row['secret'] !== '' && in_array($channel, $row['channels'], true), 404);
         abort_unless($end > $start && $end - $start <= 300 && $end <= now()->timestamp, 404);
-        $path = sprintf('rec-%s-d%d-%s-%s-%s', $nvr, $channel, gmdate('Ymd\THis\Z', $start), gmdate('Ymd\THis\Z', $end), $session);
+        abort_unless(Cache::get('recording:v2:'.$request->user()->id.':'.$session) === [$nvr, $channel, $start, $end], 404);
+        $zone = NvrRegistry::recordingTimezone($nvr);
+        $path = sprintf('rec-%s-d%d-%s-%s-%s', $nvr, $channel,
+            CarbonImmutable::createFromTimestamp($start, $zone)->format('Ymd\THis\Z'),
+            CarbonImmutable::createFromTimestamp($end, $zone)->format('Ymd\THis\Z'), $session);
 
         return $this->proxy($registry, $path, $file);
     }

@@ -30,11 +30,11 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::redirect('/workspace', '/nvr');
     Route::get('/archives/{id}/video', [StorageController::class, 'play'])->whereUuid('id')->name('archives.play');
     Route::get('/', [NvrController::class, 'index']);
-    Route::get('/nvr/playback', [NvrController::class, 'playback'])->name('nvr.playback');
+    Route::get('/nvr/playback', [NvrController::class, 'playback'])->middleware('throttle:30,1,playback-ui')->name('nvr.playback');
     Route::get('/nvr-recording/{nvr}/{channel}/{start}/{end}/{session}/{file}', [NvrController::class, 'recording'])
-        ->whereNumber('channel')->where(['start' => '[0-9]{10}', 'end' => '[0-9]{10}', 'session' => '[a-f0-9]{16}', 'file' => '[a-zA-Z0-9_-]+\.(m3u8|mp4|m4s|ts)'])->name('nvr.recording');
+        ->whereNumber('channel')->where(['start' => '[0-9]{10}', 'end' => '[0-9]{10}', 'session' => '[a-f0-9]{16}', 'file' => '[a-zA-Z0-9_-]+\.(m3u8|mp4|m4s|ts)'])->middleware('throttle:600,1,record-media')->name('nvr.recording');
     Route::get('/nvr', [NvrController::class, 'index'])->name('nvr.index');
     Route::get('/nvr-stream/{nvr}/{channel}/{profile}/{file}', [NvrController::class, 'stream'])
-        ->whereNumber('channel')->where('profile', 'main|sub')->where('file', '[a-zA-Z0-9_-]+\.(m3u8|mp4|m4s|ts)')->name('nvr.stream');
+        ->whereNumber('channel')->where('profile', 'main|sub')->where('file', '[a-zA-Z0-9_-]+\.(m3u8|mp4|m4s|ts)')->middleware('throttle:2400,1,live-media')->name('nvr.stream');
     Route::post('/logout', [SessionController::class, 'logout'])->name('logout');
 });

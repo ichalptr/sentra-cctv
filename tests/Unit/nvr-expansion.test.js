@@ -108,7 +108,7 @@ test('returning to grid restores stream quality, but page teardown does not rest
     assert.equal(restored, 1);
 });
 
-function playerFixture(initiallyHidden = false) {
+function playerFixture(initiallyHidden = false, cameraCount = 4) {
     const listeners = new Map();
     const windowListeners = new Map();
     const elements = new Map();
@@ -124,7 +124,7 @@ function playerFixture(initiallyHidden = false) {
         const classes = new Set();
         const attributes = new Map();
         return {
-            value: 'all', children: [], hidden: false, dataset: {}, currentTime: 0, paused: false,
+            value: 'all', style: {}, children: [], hidden: false, dataset: {}, currentTime: 0, paused: false,
             classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c), toggle: (c, on) => on ? classes.add(c) : classes.delete(c) },
             setAttribute: (k, v) => attributes.set(k, v), removeAttribute: k => attributes.delete(k),
             getAttribute: k => attributes.get(k),
@@ -139,7 +139,8 @@ function playerFixture(initiallyHidden = false) {
             closest: () => element(),
             contains: () => true,
             focus() { doc.activeElement = this; },
-            append(child) { this.children.push(child); },
+            append(child) { this.children.push(child); child.parent = this; },
+            remove() { if (this.parent) this.parent.children = this.parent.children.filter(el => el !== this); },
             replaceChildren() { this.children = []; },
             add() {}, pause() {}, load() {},
             play: () => Promise.resolve(),
@@ -153,9 +154,15 @@ function playerFixture(initiallyHidden = false) {
     };
     class Hls {
         static isSupported() { return true; }
-        static Events = { MANIFEST_PARSED: 'manifest', ERROR: 'error' };
+        static Events = { MANIFEST_PARSED: 'manifest', LEVEL_UPDATED: 'level-updated', ERROR: 'error' };
         constructor() { this.destroyed = false; sessions.push(this); }
-        on() {}
+        levels = [{}];
+        loading = true;
+        startLoad() { this.loading = true; }
+        stopLoad() { this.loading = false; }
+        handlers = new Map();
+        on(event, fn) { this.handlers.set(event, fn); }
+        fail(status) { this.handlers.get('error')('error', { fatal: true, response: { code: status } }); }
         loadSource(url) { this.url = url; }
         attachMedia(video) { this.video = video; }
         destroy() { this.destroyed = true; }
@@ -163,7 +170,7 @@ function playerFixture(initiallyHidden = false) {
     const source = readFileSync(new URL('../../public/assets/nvrs.js', import.meta.url), 'utf8').replace(/^import[^\n]+\n/, '');
     runInNewContext(source, {
         document: doc,
-        window: { Hls, SENTRA_NVR_CHANNELS: [1, 2, 3, 4].map(id => ({ id, nvr: 'nvr-244', nvrName: '244', name: `D${id}`, url: `/sub/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
+        window: { Hls, SENTRA_NVR_CHANNELS: Array.from({ length: cameraCount }, (_, i) => i + 1).map(id => ({ id, nvr: 'nvr-244', nvrName: '244', name: `D${id}`, url: `/sub/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
         createCameraExpansion: () => createCameraExpansion(doc),
         Option: class {}, Date: class extends Date { static now() { return now; } },
         setTimeout(fn, delay) { const id = ++timerId; timeouts.set(id, { fn, at: now + delay }); return id; },
@@ -260,4 +267,63 @@ test('expanded camera does not intercept operating system or browser tab shortcu
         events.keydown({ key: 'Tab', [modifier]: true, preventDefault() { assert.fail('Modified Tab must pass through'); } });
     }
     assert.equal(tile.classList.contains('is-expanded'), true);
+});
+
+test('gateway retries back off per tile and stop after access is denied', () => {
+    const f = playerFixture();
+    f.sessions[0].fail(503);
+    f.advance(1999);
+    assert.equal(f.sessions.length, 4);
+    f.advance(1);
+    assert.equal(f.sessions[4].url, '/sub/1');
+    f.sessions[4].fail(503);
+    f.advance(3999);
+    assert.equal(f.sessions.length, 5);
+    f.advance(1);
+    f.sessions[5].fail(403);
+    f.advance(10000);
+    assert.equal(f.sessions.length, 6);
+});
+
+test('a pending retry waits for visibility and is cancelled on navigation', () => {
+    const f = playerFixture();
+    f.sessions[0].fail(503);
+    f.visibility(true);
+    f.advance(2000);
+    assert.equal(f.sessions.length, 4);
+    f.visibility(false);
+    assert.equal(f.sessions.length, 5);
+    f.sessions[4].fail(503);
+    f.windowListeners.get('pagehide')();
+    f.advance(8000);
+    assert.equal(f.sessions.length, 5);
+});
+
+test('the 3x3 wall reuses the previous page and downloads at most nine cameras', () => {
+    const f = playerFixture(false, 19);
+    const grid = f.elements.get('nvr-grid');
+    const visible = () => grid.children.filter(tile => !tile.hidden);
+    const active = () => f.sessions.filter(p => p.loading && !p.destroyed);
+    const original = [...visible()];
+    f.elements.get('next').click();
+    assert.equal(active().length, 9);
+    assert.equal(f.sessions.length, 18);
+    assert.equal(active()[0].url, '/sub/10');
+    assert.ok(original.every(tile => tile.hidden));
+    f.elements.get('previous').click();
+    assert.deepEqual(visible(), original);
+    assert.equal(f.sessions.length, 18);
+    assert.equal(active().length, 9);
+    const stream = f.sessions[0];
+    stream.liveSyncPosition = 32;
+    stream.handlers.get('level-updated')();
+    assert.equal(stream.video.currentTime, 32);
+    f.elements.get('next').click();
+    f.elements.get('next').click();
+    assert.equal(visible().length, 1);
+    assert.equal(active()[0].url, '/sub/19');
+    assert.ok(f.sessions.slice(0, 9).every(p => p.destroyed));
+    assert.equal(f.elements.get('next').disabled, true);
+    f.windowListeners.get('pagehide')();
+    assert.ok(f.sessions.every(p => p.destroyed));
 });

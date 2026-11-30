@@ -11,12 +11,21 @@ class NvrRegistry
 {
     public const HOSTS = ['244', '251', '254', '150', '245', '200'];
 
+    // Verified against each recorder's clock and recording index on the office LAN.
+    // These recorders label local wall time with Z in both ISAPI searches and RTSP playback.
+    public static function recordingTimezone(string $id): string
+    {
+        return in_array($id, ['nvr-244', 'nvr-251', 'nvr-150', 'nvr-200'], true) ? 'Asia/Jakarta' : 'UTC';
+    }
+
     public function all(): array
     {
         $rows = [];
+        $keys = array_map(fn ($suffix) => 'nvr-'.$suffix, self::HOSTS);
+        $settings = DB::table('workspace_settings')->whereIn('key', $keys)->pluck('payload', 'key');
         foreach (self::HOSTS as $suffix) {
             $id = 'nvr-'.$suffix;
-            $saved = json_decode(DB::table('workspace_settings')->where('key', $id)->value('payload') ?? '{}', true);
+            $saved = json_decode($settings[$id] ?? '{}', true);
             $rows[$id] = array_replace([
                 'id' => $id, 'host' => '10.10.20.'.$suffix, 'name' => 'NVR '.$suffix,
                 'model' => $suffix === '150' ? 'DS-7732NXI-K4' : 'DS-7616NI-Q2',

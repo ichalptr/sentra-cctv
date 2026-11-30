@@ -4,10 +4,10 @@
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title') · Sentra</title>
-    <link rel="stylesheet" href="{{ asset('assets/nvrs.css') }}?v=20261130-playback">
+    <link rel="stylesheet" href="{{ asset('assets/nvrs.css') }}?v=20261130-wall9-fill">
     <link rel="stylesheet" href="{{ asset('assets/sentra-brand.css') }}">
 </head>
-<body class="station">
+<body class="station @yield('station-class')">
 <a class="skip" href="#content">Langsung ke konten</a>
 <div class="station-bar"><a href="{{ route('nvr.index') }}" aria-label="Sentra Technolife, Live view">@include('sentra-brand')</a><span class="location">Ruang security</span>
 <div class="identity"><span>{{ auth()->user()->name }}</span><form method="post" action="{{ route('logout') }}">@csrf<button class="exit">Keluar</button></form></div></div>

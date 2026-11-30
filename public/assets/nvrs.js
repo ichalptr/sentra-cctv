@@ -4,8 +4,10 @@ const channels = window.SENTRA_NVR_CHANNELS || [];
 const grid = document.getElementById('nvr-grid');
 const filter = document.getElementById('nvr-filter');
 const expansion = createCameraExpansion();
+const camerasPerPage = 9;
 let page = 0;
 let players = [];
+const parked = new Map();
 for (const [id, name] of new Map(channels.map(c => [c.nvr, c.nvrName]))) filter.add(new Option(name, id));
 function player(channel) {
     const tile = document.createElement('article');
@@ -19,7 +21,9 @@ function player(channel) {
     const message = notice.querySelector('p');
     const qualityButton = tile.querySelector('.stream-quality');
     let main = false;
-    let hls, timeout, watchdog;
+    let suspended = false, waitingForPlaylist = false;
+    let hls, timeout, watchdog, retryTimer;
+    let retryCount = 0, retryPending = false;
     let stopped = false, lastTime = 0, lastAdvance = Date.now();
     function inform(text, kind = 'waiting') {
         state.textContent = kind === 'error' ? 'Video belum tersedia' : text;
@@ -29,6 +33,9 @@ function player(channel) {
     }
     function stop() {
         stopped = true;
+        waitingForPlaylist = false;
+        retryPending = false;
+        clearTimeout(retryTimer);
         clearTimeout(timeout);
         clearInterval(watchdog);
         hls?.destroy();
@@ -37,15 +44,24 @@ function player(channel) {
         video.removeAttribute('src');
         video.load();
     }
-    function fail(text) { stop(); inform(text, 'error'); }
-    function play() { video.play().catch(() => { if (!stopped) inform('Tekan Coba lagi untuk memulai video.'); }); }
+    function fail(text, retry = true) {
+        stop();
+        inform(text, 'error');
+        if (!retry) return;
+        retryPending = true;
+        const delay = Math.min(30000, 2000 * 2 ** Math.min(retryCount++, 4));
+        retryTimer = setTimeout(() => { if (retryPending && !document.hidden) start(); }, delay);
+    }
+    function play() { if (suspended || stopped) return; video.play().catch(() => { if (!stopped) inform('Tekan Coba lagi untuk memulai video.'); }); }
     function armStartupTimeout() {
         clearTimeout(timeout);
         if (!document.hidden) timeout = setTimeout(() => fail('Video belum diterima. Periksa gateway, akun dan codec.'), 35000);
     }
     function visibilityChanged() {
         clearTimeout(timeout);
-        if (document.hidden || stopped) return;
+        if (document.hidden) return;
+        if (retryPending) { start(); return; }
+        if (stopped) return;
         lastAdvance = Date.now();
         if (video.currentTime <= 0) armStartupTimeout();
     }
@@ -58,24 +74,36 @@ function player(channel) {
             hls = new window.Hls({ maxBufferLength: 8, backBufferLength: 0, liveSyncDurationCount: 2, manifestLoadingTimeOut: 30000, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 1, fragLoadingMaxRetry: 1 });
             hls.on(window.Hls.Events.MANIFEST_PARSED, play);
             hls.on(window.Hls.Events.ERROR, (_, data) => {
-                if (!data.fatal || stopped) return;
+                if (!data.fatal || stopped || suspended) return;
                 const status = data.response?.code;
-                fail(status === 401 || status === 403 ? 'Akses atau sesi berakhir. Masuk kembali ke Sentra.' : main ? 'Main stream belum dapat diputar. Coba kembali ke substream; format H.265 memerlukan dukungan browser.' : 'Video tidak tersedia atau codec tidak didukung. Periksa gateway dan konfigurasi NVR.');
+                if (status === 401) { fail('Sesi berakhir. Masuk kembali ke Sentra.', false); return; }
+                if (status === 403) { fail('Anda tidak memiliki akses ke kamera ini.', false); return; }
+                if (status === 503) { fail('Gateway video kantor belum tersedia. Mencoba kembali…'); return; }
+                fail(main ? 'Main stream belum dapat diputar. Coba kembali ke substream; format H.265 memerlukan dukungan browser.' : 'Video tidak tersedia atau codec tidak didukung. Periksa gateway dan konfigurasi NVR.');
+            });
+            hls.on(window.Hls.Events.LEVEL_UPDATED, () => {
+                if (!waitingForPlaylist || suspended || stopped) return;
+                waitingForPlaylist = false;
+                const live = hls.liveSyncPosition;
+                if (Number.isFinite(live)) video.currentTime = live;
+                lastTime = video.currentTime;
+                play();
             });
             hls.loadSource(url); hls.attachMedia(video);
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
             video.src = url; play();
-        } else { fail('Browser ini tidak mendukung pemutar HLS.'); return; }
+        } else { fail('Browser ini tidak mendukung pemutar HLS.', false); return; }
         watchdog = setInterval(() => {
-            if (!document.hidden && !stopped && !video.paused && Date.now() - lastAdvance > 15000 && video.currentTime > 0) fail('Tayangan berhenti menerima gambar. Coba lagi.');
+            if (!document.hidden && !suspended && !stopped && !video.paused && Date.now() - lastAdvance > 15000 && video.currentTime > 0) fail('Tayangan berhenti menerima gambar. Coba lagi.');
         }, 3000);
     }
     video.addEventListener('timeupdate', () => {
-        if (stopped || video.currentTime <= lastTime) return;
+        if (stopped || suspended || waitingForPlaylist || video.currentTime <= lastTime) return;
+        retryCount = 0;
         lastTime = video.currentTime; lastAdvance = Date.now(); clearTimeout(timeout);
         inform('Video aktif · ' + (main ? 'Main stream' : 'Substream'), 'playing');
     });
-    video.addEventListener('error', () => { if (!stopped) fail('Video gagal diputar. Periksa format dan koneksi.'); });
+    video.addEventListener('error', () => { if (!stopped && !suspended) fail('Video gagal diputar. Periksa format dan koneksi.'); });
     notice.querySelector('button').addEventListener('click', start);
     function setMainStream(enabled) {
         if (main === enabled) return;
@@ -89,22 +117,66 @@ function player(channel) {
     const expandButton = tile.querySelector('.expand-camera');
     expandButton.addEventListener('click', () => expansion.toggle(tile, expandButton, () => setMainStream(false)));
     if (!document.hidden) start();
-    return { tile, stop, visibilityChanged };
+    function park() {
+        if (!hls?.levels?.length || stopped || main) return false;
+        suspended = true;
+        clearTimeout(timeout);
+        hls.stopLoad();
+        video.pause();
+        tile.hidden = true;
+        return true;
+    }
+    function resume() {
+        tile.hidden = false;
+        suspended = false;
+        waitingForPlaylist = true;
+        lastAdvance = Date.now();
+        inform('Menyelaraskan tayangan langsung…');
+        armStartupTimeout();
+        hls.startLoad(-1);
+    }
+    function dispose() { stop(); tile.remove(); }
+    return { id: channel.id, tile, dispose, park, resume, visibilityChanged };
 }
-function stopGrid() { expansion.close(false); players.forEach(p => p.stop()); players = []; }
+function stopGrid() {
+    expansion.close(false);
+    for (const p of [...players, ...parked.values()]) p.dispose();
+    parked.clear();
+    players = [];
+}
 function render() {
-    stopGrid(); grid.replaceChildren();
+    expansion.close(false);
     const visible = channels.filter(c => filter.value === 'all' || c.nvr === filter.value);
     grid.closest('.monitor').classList.toggle('has-channels', visible.length > 0);
-    const count = Math.max(1, Math.ceil(visible.length / 4));
+    const count = Math.max(1, Math.ceil(visible.length / camerasPerPage));
     page = Math.min(page, count - 1);
     document.getElementById('page-status').textContent = `Halaman ${page + 1} dari ${count}`;
     document.getElementById('previous').disabled = page === 0;
     document.getElementById('next').disabled = page >= count - 1;
     document.getElementById('empty').hidden = visible.length > 0;
     if (document.hidden) return;
-    players = visible.slice(page * 4, page * 4 + 4).map(c => player(c));
-    players.forEach(p => grid.append(p.tile));
+    const requested = visible.slice(page * camerasPerPage, (page + 1) * camerasPerPage);
+    const ids = new Set(requested.map(c => c.id));
+    const current = new Map(players.map(p => [p.id, p]));
+    // Retain only the previous page. Parked HLS players have no active downloads.
+    for (const [id, p] of parked) {
+        if (!ids.has(id)) { p.dispose(); parked.delete(id); }
+    }
+    for (const p of players) {
+        if (ids.has(p.id)) continue;
+        if (p.park()) parked.set(p.id, p);
+        else p.dispose();
+    }
+    players = requested.map((c, index) => {
+        let p = current.get(c.id);
+        if (!p) {
+            p = parked.get(c.id);
+            if (p) { parked.delete(c.id); p.resume(); }
+            else { p = player(c); grid.append(p.tile); }
+        }
+        p.tile.style.order = index;
+        return p;
+    });
 }
 filter.addEventListener('change', () => { page = 0; render(); });
 document.getElementById('previous').addEventListener('click', () => { page = Math.max(0, page - 1); render(); });

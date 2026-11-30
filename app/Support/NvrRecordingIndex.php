@@ -14,39 +14,47 @@ class NvrRecordingIndex
 {
     public function oldest(array $device, int $channel): array
     {
-        $key = 'record-index:'.hash('sha256', implode('|', [$device['host'], $device['http_port'], $device['username'], $device['secret'], $channel]));
+        $key = 'record-index:'.NvrRegistry::recordingTimezone($device['id']).':'.hash('sha256', implode('|', [$device['host'], $device['http_port'], $device['username'], $device['secret'], $channel]));
+        if ($cached = Cache::get($key)) {
+            return $cached;
+        }
         try {
-            return Cache::remember($key, 45, function () use ($device, $channel) {
-                $upper = now()->timestamp;
-                $oldest = null;
-                // Confirm that the prefix before the candidate is empty even on an unsorted index.
-                for ($attempt = 0; $attempt < 8; $attempt++) {
-                    $candidate = $this->firstMatch($device, $channel, $upper);
-                    if ($candidate === null) {
-                        return ['oldest' => $oldest, 'error' => null];
-                    }
-                    if ($candidate > $upper) {
-                        break;
-                    }
-                    $oldest = $candidate;
-                    $upper = $candidate - 1;
+            $upper = now()->timestamp;
+            $oldest = null;
+            // Confirm that the prefix before the candidate is empty even on an unsorted index.
+            for ($attempt = 0; $attempt < 3; $attempt++) {
+                $candidate = $this->firstMatch($device, $channel, $upper);
+                if ($candidate === null) {
+                    $result = ['oldest' => $oldest, 'error' => null];
+                    Cache::put($key, $result, 45);
+
+                    return $result;
                 }
-                throw new RuntimeException('NVR belum dapat memastikan batas awal indeks.');
-            });
+                if ($candidate > $upper) {
+                    break;
+                }
+                $oldest = $candidate;
+                $upper = $candidate - 1;
+            }
+            throw new RuntimeException('NVR belum dapat memastikan batas awal indeks.');
         } catch (ConnectionException) {
-            return ['oldest' => null, 'error' => 'NVR tidak dapat dijangkau. Periksa koneksi LAN lalu coba lagi.'];
+            $result = ['oldest' => null, 'error' => 'NVR tidak dapat dijangkau. Periksa koneksi LAN lalu coba lagi.'];
         } catch (RuntimeException $error) {
-            return ['oldest' => null, 'error' => match ($error->getMessage()) {
+            $result = ['oldest' => null, 'error' => match ($error->getMessage()) {
                 'denied' => 'Akun NVR tidak memiliki akses pencarian rekaman.',
                 default => 'Indeks rekaman tidak dapat dibaca dari NVR ini.',
             }];
         }
+        Cache::put($key, $result, 15);
+
+        return $result;
     }
 
     private function firstMatch(array $device, int $channel, int $upper): ?int
     {
         $track = $channel.'01';
-        $end = gmdate('Y-m-d\TH:i:s\Z', $upper);
+        $zone = NvrRegistry::recordingTimezone($device['id']);
+        $end = CarbonImmutable::createFromTimestamp($upper, $zone)->format('Y-m-d\TH:i:s\Z');
         $id = Str::uuid();
         $xml = <<<XML
             <CMSearchDescription>
@@ -57,7 +65,7 @@ class NvrRecordingIndex
             XML;
         $url = 'http://'.$device['host'].':'.$device['http_port'].'/ISAPI/ContentMgmt/search';
         $response = Http::withDigestAuth($device['username'], Crypt::decryptString($device['secret']))
-            ->withoutRedirecting()->withOptions(['proxy' => ''])->connectTimeout(2)->timeout(5)
+            ->withoutRedirecting()->withOptions(['proxy' => ''])->connectTimeout(2)->timeout(3)
             ->withBody($xml, 'application/xml')->post($url);
         if (! $response->successful()) {
             throw new RuntimeException(in_array($response->status(), [401, 403], true) ? 'denied' : 'index');
@@ -78,6 +86,16 @@ class NvrRecordingIndex
         $start = (string) ($item->xpath('./*[local-name()="timeSpan"]/*[local-name()="startTime"]')[0] ?? '');
         if (! preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/D', $start)) {
             throw new RuntimeException('index');
+        }
+
+        $parsed = date_parse($start);
+        if ($parsed['warning_count'] || $parsed['error_count']) {
+            throw new RuntimeException('index');
+        }
+
+        // An explicit numeric offset is authoritative. Only the device's Z convention varies.
+        if (str_ends_with($start, 'Z')) {
+            return CarbonImmutable::parse(substr($start, 0, -1), $zone)->timestamp;
         }
 
         return CarbonImmutable::parse($start)->timestamp;
