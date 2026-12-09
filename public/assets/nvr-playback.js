@@ -8,7 +8,15 @@ const first = Number(position.min);
 let last = Number(position.max);
 const midnight = Number(timeline.dataset.midnight);
 const unavailable = 'Segmen rekaman gagal dimuat. Coba putar ulang posisi ini atau geser ke waktu lain.';
-const codecError = 'Browser gagal memutar format rekaman ini. Untuk H.265, coba Microsoft Edge pada PC security.';
+const codecError = 'Format video tidak didukung pemutar ini. Jika rekaman H.265, periksa HEVC Video Extensions dan dukungan dekoder di PC ini.';
+const decodeError = 'Video gagal didekode. Coba waktu lain. Jika semua rekaman H.265 gagal, periksa dukungan HEVC di PC ini.';
+
+function playbackMediaError(data) {
+    if (data?.details === 'manifestIncompatibleCodecsError' || data?.details === 'bufferIncompatibleCodecsError') return codecError;
+    if (video.error?.code === 4) return codecError;
+    if (video.error?.code === 3) return decodeError;
+    return unavailable;
+}
 let player;
 let request;
 let generation = 0;
@@ -145,7 +153,7 @@ async function loadAt(timestamp, prefetched = null) {
                 const code = data.response?.code;
                 const messages = {401: 'Sesi berakhir. Masuk kembali ke Sentra.', 403: 'Anda tidak memiliki akses rekaman ini.', 503: 'Gateway video kantor belum tersedia.'};
                 if (!messages[code] && data.type !== window.Hls.ErrorTypes.MEDIA_ERROR && reachedBoundary(4)) finishClip();
-                else fail(messages[code] || (data.type === window.Hls.ErrorTypes.MEDIA_ERROR ? codecError : unavailable));
+                else fail(messages[code] || playbackMediaError(data));
             });
             player.on(window.Hls.Events.MANIFEST_PARSED, begin);
             player.loadSource(clip.url);
@@ -154,7 +162,7 @@ async function loadAt(timestamp, prefetched = null) {
             video.src = clip.url;
             begin();
         } else {
-            fail(codecError);
+            fail('Pemutar HLS tidak tersedia. Muat ulang Sentra dan periksa apakah hls.min.js berhasil dimuat.');
         }
     } catch (error) {
         if (action === generation) fail(error.name === 'AbortError' || error instanceof TypeError ? unavailable : error.message);
@@ -207,7 +215,7 @@ video.addEventListener('ended', () => {
     else fail('Rekaman berakhir sebelum batas segmen. Geser timeline atau lanjutkan ke waktu berikutnya.');
 });
 video.addEventListener('error', () => {
-    if (activeClip && video.error) fail([3, 4].includes(video.error.code) ? codecError : unavailable);
+    if (activeClip && video.error) fail(playbackMediaError());
 });
 position.addEventListener('input', () => {
     dragging = true;
@@ -223,3 +231,128 @@ refresh.addEventListener('click', () => void refreshCoverage());
 void refreshCoverage();
 const initialClip = JSON.parse(timeline.dataset.clip);
 if (initialClip) void loadAt(initialClip.start, initialClip);
+
+function setupDownloads() {
+    const form = document.getElementById('download-form');
+    if (!form) return;
+    const panel = document.getElementById('download-panel');
+    const open = document.getElementById('open-download');
+    const clip = document.getElementById('download-clip');
+    const info = document.getElementById('download-status');
+    const links = document.getElementById('download-parts');
+    const batch = document.getElementById('download-all');
+    const stop = document.getElementById('download-stop');
+    const date = document.querySelector('.playback-search input[name=date]');
+    let transfer;
+    let folder;
+    let completed = 0;
+
+    function reset() {
+        links.replaceChildren();
+        info.textContent = '';
+        batch.hidden = true;
+        folder = null;
+        completed = 0;
+        clip.hidden = form.elements.mode.value === 'day';
+        clip.querySelectorAll('input').forEach(input => input.disabled = clip.hidden);
+    }
+
+    function busy(value) {
+        form.inert = batch.disabled = value;
+        stop.hidden = !value;
+        if (!value) transfer = null;
+    }
+
+    function usePosition() {
+        form.elements.time.value = timeLabel(Number(position.value));
+        reset();
+    }
+
+    open.addEventListener('click', () => {
+        panel.hidden = !panel.hidden;
+        open.setAttribute('aria-expanded', String(!panel.hidden));
+        if (!panel.hidden && !transfer && !links.childElementCount) usePosition();
+    });
+    form.addEventListener('input', reset);
+    document.getElementById('download-current').addEventListener('click', usePosition);
+    stop.addEventListener('click', () => transfer?.abort());
+
+    async function checkedFetch(url, options = {}) {
+        const response = await fetch(url, { ...options, signal: transfer.signal, cache: 'no-store', headers: { Accept: 'application/json' } });
+        if (response.redirected || [401, 419].includes(response.status)) throw new Error('Sesi berakhir. Masuk kembali ke Sentra.');
+        if (response.status === 403) throw new Error('Akses ditolak atau tautan kedaluwarsa. Siapkan ulang unduhan.');
+        if (response.status === 429) throw new Error('Tunggu sebentar sebelum mencoba kembali.');
+        if (!response.ok) {
+            const detail = [422, 502, 503].includes(response.status) ? await response.json().catch(() => null) : null;
+            throw new Error(detail?.message || 'Unduhan gagal. Periksa koneksi NVR.');
+        }
+        return response;
+    }
+
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (transfer) return;
+        reset();
+        if (date.value !== timeline.dataset.date) {
+            info.textContent = 'Klik Buka tanggal terlebih dahulu agar tanggal video dan unduhan sama.';
+            return;
+        }
+        const body = new FormData(form);
+        if (body.get('time')?.length === 5) body.set('time', body.get('time') + ':00');
+        transfer = new AbortController();
+        busy(true);
+        info.textContent = 'Memeriksa rekaman yang tersedia…';
+        try {
+            const response = await checkedFetch(form.action, { method: 'POST', body });
+            const { parts, seconds, partial } = await response.json();
+            for (const part of parts) {
+                const link = document.createElement('a');
+                link.href = part.url;
+                link.download = '';
+                link.textContent = '↓ ' + part.from + ' – ' + part.to;
+                links.append(link);
+            }
+            batch.hidden = parts.length < 2 || !window.showDirectoryPicker;
+            info.textContent = parts.length + ' file · ' + Math.floor(seconds / 60) + ' menit ' + seconds % 60 + ' detik. '
+                + (partial ? 'Hanya bagian yang tersedia disertakan. ' : '') + 'Pilih waktu untuk mengunduh. Tautan berlaku 8 jam.';
+        } catch (error) {
+            info.textContent = transfer.signal.aborted ? 'Dibatalkan.' : error.message;
+        } finally {
+            busy(false);
+        }
+    });
+
+    batch.addEventListener('click', async () => {
+        if (transfer) return;
+        transfer = new AbortController();
+        busy(true);
+        try {
+            if (!folder) {
+                const parent = await window.showDirectoryPicker({ mode: 'readwrite' });
+                const name = 'Sentra_' + timeline.dataset.camera + '_' + timeline.dataset.date + '_' + Date.now();
+                folder = await parent.getDirectoryHandle(name, { create: true });
+            }
+            const files = Array.from(links.children);
+            for (; completed < files.length; completed++) {
+                const link = files[completed];
+                info.textContent = 'Mengunduh bagian ' + (completed + 1) + ' dari ' + files.length + '. Tetap buka halaman ini.';
+                const response = await checkedFetch(link.href);
+                const name = response.headers.get('Content-Disposition')?.match(/filename="?([a-z0-9_-]+\.(?:mp4|mpg|ts))"?/i)?.[1];
+                if (!name || !response.body) throw new Error('File video tidak tersedia.');
+                const file = await folder.getFileHandle(name, { create: true });
+                await response.body.pipeTo(await file.createWritable(), { signal: transfer.signal });
+                link.classList.add('saved');
+                link.textContent = link.textContent.replace('↓', '✓');
+            }
+            info.textContent = completed + ' file tersimpan di ' + folder.name + '.';
+            batch.hidden = true;
+        } catch (error) {
+            const reason = transfer.signal.aborted || error.name === 'AbortError' ? 'Dihentikan.' : error.message;
+            info.textContent = reason + ' ' + completed + ' file tersimpan. Klik simpan semua untuk melanjutkan.';
+        } finally {
+            busy(false);
+        }
+    });
+}
+
+setupDownloads();

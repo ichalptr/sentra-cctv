@@ -2,10 +2,32 @@
 @section('settings-content')
 <div class="page-head"><div><h2>Perangkat NVR</h2><p>Pilih perangkat untuk mengatur koneksi dan kamera.</p></div><span class="total">{{ count($devices) }} NVR terdaftar</span></div>
 <section aria-label="Konfigurasi perangkat">
+<datalist id="known-areas">@foreach($areas as $area)<option value="{{ $area }}"></option>@endforeach</datalist>
 <div class="device-list">
         @foreach($devices as $device)
-        <details class="device" {{ $device['id'] === 'nvr-244' && !$device['configured'] ? 'open' : '' }}>
+        @php($editingLabels = request('labels') === $device['id'] || old('label_device') === $device['id'])
+        <details class="device" @if($editingLabels || ($device['id'] === 'nvr-244' && !$device['configured'])) open @endif>
             <summary><span><strong>{{ $device['name'] }}</strong><small>{{ $device['model'] }} · {{ $device['host'] }}</small></span><span class="badge">{{ $device['enabled'] ? 'Dikonfigurasi · cek tayangan' : 'Belum aktif' }}</span></summary>
+            <details class="camera-labels" @if($editingLabels) open @endif>
+                <summary>Nama kamera &amp; area <small>{{ count($device['labels']) }} channel diberi label</small></summary>
+                <form method="post" action="{{ route('nvr.labels', $device['id']) }}">
+                    @csrf @method('PUT')
+                    <input type="hidden" name="label_device" value="{{ $device['id'] }}">
+                    <p>Gunakan area yang sama untuk mengelompokkan kamera lintas NVR. Kosongkan kedua kolom untuk menghapus label di Sentra.</p>
+                    <div class="camera-label-row"><strong>Channel</strong><strong>Nama kamera</strong><strong>Area / ruangan</strong></div>
+                    <div class="camera-label-list">
+                        @foreach(range(1, $device['id'] === 'nvr-150' ? 32 : 16) as $ch)
+                            @php($label = old('label_device') === $device['id'] ? old("labels.$ch", []) : ($device['labels'][$ch] ?? []))
+                            <div class="camera-label-row">
+                                <span>D{{ $ch }}</span>
+                                <input aria-label="Nama D{{ $ch }}" name="labels[{{ $ch }}][name]" maxlength="60" value="{{ $label['name'] ?? '' }}" placeholder="Pintu masuk">
+                                <input aria-label="Area D{{ $ch }}" name="labels[{{ $ch }}][area]" list="known-areas" maxlength="60" value="{{ $label['area'] ?? '' }}" placeholder="Resto Kals">
+                            </div>
+                        @endforeach
+                    </div>
+                    <button type="submit" class="primary">Simpan nama dan area</button>
+                </form>
+            </details>
             <form method="post" action="{{ route('nvr.update', $device['id']) }}" autocomplete="off">@csrf @method('PUT')
                 <div class="fields">
                     <label>Nama / lokasi<input name="name" required maxlength="80" value="{{ $device['name'] }}"></label>

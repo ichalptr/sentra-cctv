@@ -25,7 +25,26 @@ class NvrController extends Controller
 
     public function settings(NvrRegistry $registry): View
     {
-        return view('nvr-settings', ['devices' => $registry->administrative()]);
+        $devices = $registry->administrative();
+        $areas = collect($devices)->pluck('labels')->flatten(1)->pluck('area')->filter()->uniqueStrict()->sort();
+
+        return view('nvr-settings', compact('devices', 'areas'));
+    }
+
+    public function labels(string $nvr, Request $request, NvrRegistry $registry): RedirectResponse
+    {
+        $device = $registry->find($nvr);
+        $keys = implode(',', range(1, $nvr === 'nvr-150' ? 32 : 16));
+        $data = $request->validate([
+            'labels' => ['required', 'array:'.$keys],
+            'labels.*' => ['array:name,area'],
+            'labels.*.name' => ['present', 'nullable', 'string', 'max:60'],
+            'labels.*.area' => ['present', 'nullable', 'string', 'max:60'],
+        ]);
+        $registry->saveLabels($nvr, $data['labels']);
+        SecurityAudit::record('camera.labels.updated', $nvr);
+
+        return redirect()->route('settings.nvr', ['labels' => $nvr])->with('status', 'Nama dan area kamera '.$device['name'].' disimpan. Muat ulang Live View untuk melihat perubahan.');
     }
 
     public function playback(Request $request, NvrRegistry $registry, NvrRecordingIndex $index): View|JsonResponse

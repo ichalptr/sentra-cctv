@@ -65,7 +65,10 @@ class NvrRegistry
 
     public function administrative(): array
     {
-        return array_values(array_map(function (array $row): array {
+        $labels = $this->labels();
+
+        return array_values(array_map(function (array $row) use ($labels): array {
+            $row['labels'] = $labels[$row['id']] ?? [];
             $row['has_password'] = $row['secret'] !== '';
             unset($row['secret']);
 
@@ -73,9 +76,37 @@ class NvrRegistry
         }, $this->all()));
     }
 
+    private function labels(): array
+    {
+        $labels = [];
+        foreach (DB::table('workspace_settings')->where('key', 'like', 'labels-nvr-%')->pluck('payload', 'key') as $key => $payload) {
+            $labels[Str::after($key, 'labels-')] = json_decode($payload, true, flags: JSON_THROW_ON_ERROR);
+        }
+
+        return $labels;
+    }
+
+    public function saveLabels(string $id, array $labels): void
+    {
+        $clean = $this->labels()[$id] ?? [];
+        foreach ($labels as $number => $row) {
+            $name = Str::squish($row['name'] ?? '');
+            $area = Str::squish($row['area'] ?? '');
+            if ($name !== '' || $area !== '') {
+                $clean[$number] = compact('name', 'area');
+            } else {
+                unset($clean[$number]);
+            }
+        }
+        DB::table('workspace_settings')->upsert([
+            ['key' => 'labels-'.$id, 'payload' => json_encode($clean, JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()],
+        ], ['key'], ['payload', 'updated_at']);
+    }
+
     public function channels(?User $user = null): array
     {
         $channels = [];
+        $labels = $this->labels();
         foreach ($this->all() as $nvr) {
             if (! $nvr['enabled'] || $nvr['secret'] === '') {
                 continue;
@@ -85,7 +116,12 @@ class NvrRegistry
                 if ($user && ! $user->canViewCamera($key)) {
                     continue;
                 }
-                $channels[] = ['id' => $key, 'nvr' => $nvr['id'], 'name' => $nvr['name'].' · D'.$channel,
+                $label = $labels[$nvr['id']][$channel] ?? [];
+                $area = $label['area'] ?? '';
+                $alias = $label['name'] ?? '';
+                $source = $nvr['name'].' · D'.$channel;
+                $name = implode(' · ', array_unique(array_filter([$alias, $area, $source], fn (string $text): bool => $text !== '')));
+                $channels[] = ['id' => $key, 'nvr' => $nvr['id'], 'name' => $name, 'area' => $area, 'alias' => $alias,
                     'nvrName' => $nvr['name'], 'channel' => $channel,
                     'url' => route('nvr.stream', ['nvr' => $nvr['id'], 'channel' => $channel, 'profile' => 'sub', 'file' => 'index.m3u8']),
                     'mainUrl' => route('nvr.stream', ['nvr' => $nvr['id'], 'channel' => $channel, 'profile' => 'main', 'file' => 'index.m3u8'])];

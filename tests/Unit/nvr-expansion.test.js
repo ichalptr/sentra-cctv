@@ -108,7 +108,7 @@ test('returning to grid restores stream quality, but page teardown does not rest
     assert.equal(restored, 1);
 });
 
-function playerFixture(initiallyHidden = false, cameraCount = 4, stored = null) {
+function playerFixture(initiallyHidden = false, cameraCount = 4) {
     const listeners = new Map();
     const windowListeners = new Map();
     const elements = new Map();
@@ -169,16 +169,13 @@ function playerFixture(initiallyHidden = false, cameraCount = 4, stored = null) 
         attachMedia(video) { this.video = video; }
         destroy() { this.destroyed = true; }
     }
-    const groups = ['all', 'nvr-244', 'nvr-251', 'custom'].map(value => Object.assign(element(), { value }));
+    const groups = ['all', 'nvr-244', 'nvr-251', 'area:Resto Kals'].map(value => Object.assign(element(), { value }));
     doc.querySelectorAll = selector => selector === '#nvr-filter button[value]' ? groups : [];
-    const inputs = Array.from({ length: cameraCount }, (_, i) => ({ value: i + 1, checked: false }));
-    doc.getElementById('live-view-form').querySelectorAll = () => inputs;
-    doc.getElementById('live-view-main').options = inputs.map(input => ({ value: input.value }));
-    let preference = stored;
+    doc.getElementById('camera-query').value = '';
     const source = readFileSync(new URL('../../public/assets/nvrs.js', import.meta.url), 'utf8').replace(/^import[^\n]+\n/, '');
     runInNewContext(source, {
         document: doc,
-        window: { Hls, localStorage: { getItem: () => preference, setItem: (_, value) => { preference = value; } }, SENTRA_NVR_CHANNELS: Array.from({ length: cameraCount }, (_, i) => i + 1).map(id => ({ id, nvr: id <= 9 ? 'nvr-244' : 'nvr-251', nvrName: id <= 9 ? '244' : '251', name: `D${id}`, url: `/sub/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
+        window: { Hls, SENTRA_NVR_CHANNELS: Array.from({ length: cameraCount }, (_, i) => i + 1).map(id => ({ id, channel: id, area: id === 1 ? 'Resto Kals' : id === 10 ? 'RESTO KALS' : '', alias: id === 10 ? 'Pintu masuk' : '', nvr: id <= 9 ? 'nvr-244' : 'nvr-251', nvrName: id <= 9 ? '244' : '251', name: `D${id}`, url: `/sub/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
         createCameraExpansion: () => createCameraExpansion(doc),
         Date: class extends Date { static now() { return now; } },
         setTimeout(fn, delay) { const id = ++timerId; timeouts.set(id, { fn, at: now + delay }); return id; },
@@ -187,8 +184,7 @@ function playerFixture(initiallyHidden = false, cameraCount = 4, stored = null) 
         clearInterval: id => intervals.delete(id),
     });
     return {
-        doc, listeners, windowListeners, elements, sessions, groups, inputs,
-        preference: () => preference,
+        doc, listeners, windowListeners, elements, sessions, groups,
         visibility(hidden) { doc.hidden = hidden; listeners.get('visibilitychange')(); },
         advance(ms) {
             now += ms;
@@ -349,38 +345,48 @@ test('NVR group buttons filter the grid and reset pagination', () => {
     assert.equal(f.elements.get('nvr-grid').children.filter(tile => !tile.hidden).length, 4);
 });
 
-test('custom focus saves a cross-NVR selection, keeps the default, and falls back to substream', () => {
+test('area search crosses NVR pages, matches multiple words, and preserves matching players', () => {
     const f = playerFixture(false, 13);
-    const visible = () => f.elements.get('nvr-grid').children.filter(tile => !tile.hidden);
+    const search = f.elements.get('camera-query');
+    const visible = () => f.elements.get('nvr-grid').children.filter(tile => !tile.hidden).map(tile => tile.getAttribute('aria-label'));
+    f.groups[1].click();
+    const first = f.sessions[0];
+    search.value = '  Kals   resto ';
+    search.emit('input');
+    f.advance(260);
+    assert.deepEqual(visible(), ['D1', 'D10']);
+    assert.equal(first.destroyed, false);
+    assert.equal(f.groups[0].getAttribute('aria-pressed'), 'true');
+    search.value = 'pintu kals';
+    search.emit('input');
+    f.advance(260);
+    assert.deepEqual(visible(), ['D10']);
+    assert.ok(f.elements.get('nvr-grid').classList.contains('one-result'));
+    search.value = 'tidak ditemukan';
+    search.emit('input');
+    f.advance(260);
+    assert.deepEqual(visible(), []);
+    assert.equal(f.elements.get('no-matches').hidden, false);
+    f.groups[3].click();
+    assert.equal(search.value, '');
+    assert.deepEqual(visible().sort(), ['D1', 'D10']);
+    f.elements.get('clear-query').click();
     assert.equal(visible().length, 9);
-    assert.equal(f.groups[3].disabled, true);
-    f.elements.get('edit-live-view').click();
-    f.elements.get('live-view-layout').value = 'focus';
-    for (const input of f.inputs.slice(0, 7)) input.checked = true;
-    f.elements.get('live-view-form').emit('submit');
-    assert.equal(f.elements.get('live-view-editor').open, true);
-    assert.equal(f.elements.get('live-view-error').hidden, false);
+    assert.equal(f.elements.get('page-status').textContent, 'Halaman 1 dari 2');
+});
 
-    for (const input of f.inputs) input.checked = [1, 2, 10, 11].includes(input.value);
-    f.elements.get('live-view-form').emit('change');
-    f.elements.get('live-view-main').value = 10;
-    f.elements.get('live-view-form').emit('submit');
-    assert.equal(f.elements.get('live-view-editor').open, false);
-    assert.deepEqual(JSON.parse(f.preference()), { layout: 'focus', cameras: [1, 2, 10, 11], main: 10 });
-    assert.equal(visible().length, 4);
-    assert.equal(visible().find(tile => tile.classList.contains('focus-primary')).getAttribute('aria-label'), 'D10');
-    const hd = f.sessions.find(session => session.url === '/main/10');
+test('5+1 works on search results and falls back when HD fails', () => {
+    const f = playerFixture(false, 13);
+    f.groups[3].click();
+    f.elements.get('focus-layout').click();
+    const primary = f.elements.get('nvr-grid').children.find(tile => !tile.hidden && tile.classList.contains('focus-primary'));
+    assert.equal(primary.getAttribute('aria-label'), 'D1');
+    const hd = f.sessions.find(session => session.url === '/main/1');
     assert.ok(hd);
     hd.fail(502);
-    assert.equal(f.sessions.at(-1).url, '/sub/10');
+    assert.equal(f.sessions.at(-1).url, '/sub/1');
     f.groups[0].click();
-    assert.equal(visible().length, 9);
-
-    const reopened = playerFixture(false, 13, f.preference());
-    assert.equal(reopened.groups[3].disabled, false);
-    assert.equal(reopened.groups[3].getAttribute('aria-pressed'), 'true');
-    assert.equal(reopened.groups[0].getAttribute('aria-pressed'), 'false');
-    assert.equal(reopened.elements.get('nvr-grid').classList.contains('focus-grid'), true);
-    assert.equal(reopened.elements.get('page-status').textContent, 'Halaman 1 dari 1');
-    assert.deepEqual(reopened.sessions.map(session => session.url), ['/main/10', '/sub/1', '/sub/2', '/sub/11']);
+    assert.equal(f.elements.get('page-status').textContent, 'Halaman 1 dari 3');
+    f.elements.get('focus-layout').click();
+    assert.equal(f.elements.get('page-status').textContent, 'Halaman 1 dari 2');
 });
