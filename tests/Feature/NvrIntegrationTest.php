@@ -178,7 +178,9 @@ class NvrIntegrationTest extends TestCase
             '*/ISAPI/ContentMgmt/search' => Http::sequence()->push('', 401, $challenge)
                 ->push('<CMSearchResult><responseStatusStrg>OK</responseStatusStrg><matchList><searchMatchItem><trackID>101</trackID><timeSpan><startTime>2026-11-30T10:00:00Z</startTime><endTime>2026-11-30T11:00:00Z</endTime></timeSpan></searchMatchItem></matchList></CMSearchResult>'),
             '*/ISAPI/ContentMgmt/download' => Http::sequence()->push('', 401, $challenge)->push($bytes)
-                ->push('', 401, $challenge)->push('<ResponseStatus>error</ResponseStatus>'),
+                ->push('', 401, $challenge)->push('<ResponseStatus>error</ResponseStatus>')
+                ->push('', 401, $challenge)->push('', 403)
+                ->push('', 401, $challenge)->push(''),
         ]);
         $data = ['camera' => 'nvr-244-d1', 'mode' => 'clip', 'date' => '2026-11-30', 'time' => '10:01:12', 'minutes' => 5];
         $this->postJson('/nvr/downloads', $data)->assertUnauthorized();
@@ -191,7 +193,9 @@ class NvrIntegrationTest extends TestCase
         $file = $this->actingAs($user)->get($url)->assertOk()->assertDownload('nvr-244-d1_20261130_100112_100612_WIB.mp4');
         $this->assertSame($bytes, $file->streamedContent());
         Http::assertSent(fn ($request) => str_contains($request->body(), '/Streaming/tracks/101/?starttime=20261130T100112Z&amp;endtime=20261130T100612Z'));
-        $this->getJson($url)->assertStatus(502);
+        $this->getJson($url)->assertStatus(502)->assertJsonPath('message', 'NVR tidak mengirim file video yang dikenali untuk rentang ini.');
+        $this->getJson($url)->assertStatus(502)->assertJsonPath('message', 'NVR menolak akses. Periksa izin unduh akun NVR.');
+        $this->getJson($url)->assertStatus(502)->assertJsonPath('message', 'NVR mengirim file kosong. Periksa waktu rekaman.');
         $user->can_view_recordings = false;
         $user->save();
         $this->get($url)->assertForbidden();

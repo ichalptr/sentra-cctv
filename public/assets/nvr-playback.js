@@ -259,6 +259,7 @@ function setupDownloads() {
 
     function busy(value) {
         form.inert = batch.disabled = value;
+        links.inert = value;
         stop.hidden = !value;
         if (!value) transfer = null;
     }
@@ -283,10 +284,44 @@ function setupDownloads() {
         if (response.status === 403) throw new Error('Akses ditolak atau tautan kedaluwarsa. Siapkan ulang unduhan.');
         if (response.status === 429) throw new Error('Tunggu sebentar sebelum mencoba kembali.');
         if (!response.ok) {
-            const detail = [422, 502, 503].includes(response.status) ? await response.json().catch(() => null) : null;
-            throw new Error(detail?.message || 'Unduhan gagal. Periksa koneksi NVR.');
+            const detail = [413, 422, 502, 503].includes(response.status) ? await response.json().catch(() => null) : null;
+            throw new Error(detail?.message || 'Unduhan gagal (HTTP ' + response.status + '). Periksa server Sentra.');
         }
         return response;
+    }
+
+    async function fetchVideo(url) {
+        const response = await checkedFetch(url);
+        const name = response.headers.get('Content-Disposition')?.match(/^attachment;\s*filename="?([a-z0-9_-]+\.(?:mp4|mpg|ts))"?(?:;|$)/i)?.[1];
+        const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+        if (!name || type !== 'application/octet-stream' || !response.body) {
+            throw new Error('Server tidak mengirim video. Periksa sesi dan versi Sentra di PC ini.');
+        }
+        return { response, name };
+    }
+
+    async function savePart(link) {
+        if (transfer) return;
+        transfer = new AbortController();
+        busy(true);
+        info.textContent = 'Mengambil video dari NVR. Tetap buka halaman ini…';
+        try {
+            const { response, name } = await fetchVideo(link.dataset.url);
+            const blob = await response.blob();
+            const length = Number(response.headers.get('Content-Length'));
+            if (!blob.size || (length && length !== blob.size)) throw new Error('File tidak lengkap. Coba unduh ulang.');
+            const anchor = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+            anchor.href = url;
+            anchor.download = name;
+            anchor.click();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            info.textContent = 'File dikirim ke browser. Periksa daftar unduhan untuk ' + name + '.';
+        } catch (error) {
+            info.textContent = transfer.signal.aborted ? 'Unduhan dibatalkan.' : error.message;
+        } finally {
+            busy(false);
+        }
     }
 
     form.addEventListener('submit', async event => {
@@ -306,9 +341,10 @@ function setupDownloads() {
             const response = await checkedFetch(form.action, { method: 'POST', body });
             const { parts, seconds, partial } = await response.json();
             for (const part of parts) {
-                const link = document.createElement('a');
-                link.href = part.url;
-                link.download = '';
+                const link = document.createElement('button');
+                link.type = 'button';
+                link.dataset.url = part.url;
+                link.addEventListener('click', () => savePart(link));
                 link.textContent = '↓ ' + part.from + ' – ' + part.to;
                 links.append(link);
             }
@@ -336,9 +372,7 @@ function setupDownloads() {
             for (; completed < files.length; completed++) {
                 const link = files[completed];
                 info.textContent = 'Mengunduh bagian ' + (completed + 1) + ' dari ' + files.length + '. Tetap buka halaman ini.';
-                const response = await checkedFetch(link.href);
-                const name = response.headers.get('Content-Disposition')?.match(/filename="?([a-z0-9_-]+\.(?:mp4|mpg|ts))"?/i)?.[1];
-                if (!name || !response.body) throw new Error('File video tidak tersedia.');
+                const { response, name } = await fetchVideo(link.dataset.url);
                 const file = await folder.getFileHandle(name, { create: true });
                 await response.body.pipeTo(await file.createWritable(), { signal: transfer.signal });
                 link.classList.add('saved');
