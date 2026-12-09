@@ -52,7 +52,9 @@ class NvrRegistry
         $row['channels'] = array_values(array_unique(array_map('intval', $row['channels'])));
         sort($row['channels']);
         $row['configured'] = true;
-        app(CctvStorage::class)->saveSetting($id, $row);
+        DB::table('workspace_settings')->upsert([
+            ['key' => $id, 'payload' => json_encode($row, JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()],
+        ], ['key'], ['payload', 'updated_at']);
     }
 
     public function reset(string $id): void

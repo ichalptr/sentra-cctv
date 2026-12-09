@@ -1,47 +1,225 @@
 const video = document.getElementById('recording-player');
+const timeline = document.getElementById('recording-timeline');
+const position = document.getElementById('recording-position');
+const clock = document.getElementById('recording-clock');
 const status = document.getElementById('recording-status');
-const unavailable = 'Rekaman gagal dimuat. Periksa waktu yang dipilih, izin playback akun NVR, dan koneksi gateway.';
-const codecError = 'Browser ini gagal memutar format rekaman. Untuk kamera H.265, coba Microsoft Edge pada PC ruang security.';
+const startButton = document.getElementById('recording-start');
+const first = Number(position.min);
+let last = Number(position.max);
+const midnight = Number(timeline.dataset.midnight);
+const unavailable = 'Segmen rekaman gagal dimuat. Coba putar ulang posisi ini atau geser ke waktu lain.';
+const codecError = 'Browser gagal memutar format rekaman ini. Untuk H.265, coba Microsoft Edge pada PC security.';
 let player;
-let firstFrame;
-let completed = false;
+let request;
+let generation = 0;
+let activeClip = null;
+let firstFrame = null;
+let dragging = false;
+let ranges = null;
+const coverage = document.getElementById('recording-coverage');
+const availability = document.getElementById('recording-availability');
+const refresh = document.getElementById('recording-refresh');
+
+function timeLabel(timestamp) {
+    const seconds = timestamp - midnight;
+    const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+    return parts.map(part => String(part).padStart(2, '0')).join(':');
+}
+
+function showPosition(timestamp) {
+    position.value = String(timestamp);
+    const label = timeLabel(timestamp) + ' WIB';
+    clock.textContent = label;
+    position.setAttribute('aria-valuetext', label);
+}
+
+function stopMedia() {
+    activeClip = null;
+    firstFrame = null;
+    player?.destroy();
+    player = null;
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+}
 
 function fail(message) {
-    if (completed) return;
-    if (player) player.destroy();
+    stopMedia();
     status.textContent = message;
 }
+
+function indexUrl() {
+    const url = new URL(timeline.dataset.endpoint);
+    url.searchParams.set('camera', timeline.dataset.camera);
+    url.searchParams.set('date', timeline.dataset.date);
+    return url;
+}
+
+async function refreshCoverage() {
+    refresh.disabled = true;
+    availability.textContent = 'Membaca ketersediaan rekaman dari NVR…';
+    try {
+        const url = indexUrl();
+        url.searchParams.set('coverage', '1');
+        const response = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        ranges = data.ranges;
+        last = data.until - 1;
+        position.max = String(last);
+        document.getElementById('recording-day-end').textContent = timeLabel(last);
+        coverage.dataset.status = 'ready';
+        const rangeList = document.getElementById('recording-range-list');
+        coverage.replaceChildren();
+        rangeList.replaceChildren();
+        document.getElementById('recording-ranges').hidden = ranges.length === 0;
+        const span = Math.max(1, data.until - first);
+        for (const range of ranges) {
+            const marker = document.createElement('span');
+            marker.style.left = ((range.start - first) / span * 100) + '%';
+            marker.style.width = ((range.end - range.start) / span * 100) + '%';
+            coverage.append(marker);
+            const row = document.createElement('li');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = timeLabel(range.start) + ' – ' + (range.end === midnight + 86400 ? '24:00:00' : timeLabel(range.end)) + ' WIB';
+            button.addEventListener('click', () => moveTo(range.start));
+            row.append(button);
+            rangeList.append(row);
+        }
+        availability.textContent = ranges.length ? 'Hijau: rekaman tersedia. Abu-abu: indeks tidak mencatat rekaman.' : 'NVR tidak mencatat rekaman pada tanggal ini.';
+    } catch {
+        ranges = null;
+        coverage.replaceChildren();
+        delete coverage.dataset.status;
+        document.getElementById('recording-ranges').hidden = true;
+        availability.textContent = 'Ketersediaan belum terverifikasi. Coba perbarui indeks NVR.';
+    } finally {
+        refresh.disabled = false;
+    }
+}
+
+function moveTo(timestamp) {
+    const target = Math.min(last, Math.max(first, timestamp));
+    dragging = false;
+    showPosition(target);
+    void loadAt(target);
+}
+
+async function loadAt(timestamp, prefetched = null) {
+    request?.abort();
+    const controller = new AbortController();
+    request = controller;
+    const action = ++generation;
+    stopMedia();
+    if (ranges && !ranges.some(range => range.start <= timestamp && timestamp < range.end)) {
+        status.textContent = 'NVR tidak mencatat rekaman pada posisi ini. Pilih rentang hijau atau buka daftar rentang rekaman.';
+        return;
+    }
+    status.textContent = 'Menghubungkan rekaman pukul ' + timeLabel(timestamp) + ' WIB…';
+    try {
+        let clip = prefetched;
+        if (!clip) {
+            const url = indexUrl();
+            url.searchParams.set('start', timeline.dataset.date + 'T' + timeLabel(timestamp));
+            const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+            if (!response.ok) {
+                const messages = {401: 'Sesi berakhir. Masuk kembali ke Sentra.', 403: 'Anda tidak memiliki akses rekaman ini.', 429: 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.'};
+                const detail = response.status === 422 ? await response.json() : null;
+                throw new Error(messages[response.status] || detail?.message || unavailable);
+            }
+            clip = await response.json();
+        }
+        if (action !== generation) return;
+        activeClip = clip;
+        const begin = () => {
+            if (action !== generation || activeClip !== clip) return;
+            video.play().catch(() => {
+                if (action === generation && activeClip === clip && !video.error) status.textContent = 'Tekan tombol putar pada video untuk mulai.';
+            });
+        };
+        if (window.Hls?.isSupported()) {
+            player = new window.Hls({ manifestLoadingTimeOut: 30000, manifestLoadingMaxRetry: 0, startPosition: 0 });
+            player.on(window.Hls.Events.ERROR, (_, data) => {
+                if (!data.fatal || action !== generation || activeClip !== clip) return;
+                const code = data.response?.code;
+                const messages = {401: 'Sesi berakhir. Masuk kembali ke Sentra.', 403: 'Anda tidak memiliki akses rekaman ini.', 503: 'Gateway video kantor belum tersedia.'};
+                if (!messages[code] && data.type !== window.Hls.ErrorTypes.MEDIA_ERROR && reachedBoundary(4)) finishClip();
+                else fail(messages[code] || (data.type === window.Hls.ErrorTypes.MEDIA_ERROR ? codecError : unavailable));
+            });
+            player.on(window.Hls.Events.MANIFEST_PARSED, begin);
+            player.loadSource(clip.url);
+            player.attachMedia(video);
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = clip.url;
+            begin();
+        } else {
+            fail(codecError);
+        }
+    } catch (error) {
+        if (action === generation) fail(error.name === 'AbortError' || error instanceof TypeError ? unavailable : error.message);
+    }
+}
+
+function elapsed() {
+    return firstFrame === null ? 0 : Math.max(0, video.currentTime - firstFrame);
+}
+
+function clipEnd() {
+    const range = ranges?.find(item => item.start <= activeClip.start && activeClip.start < item.end);
+    return Math.min(activeClip.end, range?.end ?? Infinity);
+}
+
+function reachedBoundary(tolerance = 0) {
+    return activeClip && firstFrame !== null && elapsed() >= Math.max(0, clipEnd() - activeClip.start - tolerance);
+}
+
+function finishClip() {
+    const boundary = clipEnd();
+    const nextRange = ranges?.find(range => range.end > boundary);
+    const next = ranges && !nextRange ? null : Math.max(boundary, nextRange?.start ?? boundary);
+    if (next !== null && next <= last) {
+        if (!dragging) showPosition(next);
+        void loadAt(next);
+    } else {
+        stopMedia();
+        if (!dragging) showPosition(Math.min(last, boundary));
+        status.textContent = 'Pemutaran untuk tanggal ini selesai. Pilih posisi lain atau buka tanggal lain.';
+    }
+}
+
 video.addEventListener('playing', () => {
+    if (!activeClip) return;
     firstFrame ??= video.currentTime;
     status.textContent = 'Memutar rekaman NVR';
 });
 video.addEventListener('timeupdate', () => {
-    if (completed || firstFrame === undefined || video.currentTime - firstFrame < Number(video.dataset.duration)) return;
-    completed = true;
-    video.pause();
-    if (player) player.destroy();
-    video.removeAttribute('src');
-    video.load();
-    status.textContent = 'Pemutaran selesai. Pilih waktu mulai untuk membuka rekaman lain.';
+    if (!activeClip || firstFrame === null) return;
+    if (reachedBoundary()) {
+        finishClip();
+    } else if (!dragging) {
+        showPosition(Math.min(last, activeClip.start + Math.floor(elapsed())));
+    }
 });
-video.addEventListener('ended', () => { status.textContent = 'Pemutaran selesai.'; });
-video.addEventListener('error', () => fail([3, 4].includes(video.error?.code) ? codecError : unavailable));
-function begin() {
-    video.play().catch(() => { if (!video.error) status.textContent = 'Tekan tombol putar untuk mulai.'; });
-}
-if (window.Hls?.isSupported()) {
-    player = new Hls({ manifestLoadingTimeOut: 30000, manifestLoadingMaxRetry: 0, startPosition: 0 });
-    player.on(Hls.Events.ERROR, (_, data) => {
-        if (!data.fatal) return;
-        const messages = {401: 'Sesi berakhir. Masuk kembali ke Sentra.', 403: 'Anda tidak memiliki akses rekaman ini.', 503: 'Gateway video kantor belum tersedia.'};
-        fail(messages[data.response?.code] || (data.type === Hls.ErrorTypes.MEDIA_ERROR ? codecError : unavailable));
-    });
-    player.on(Hls.Events.MANIFEST_PARSED, begin);
-    player.loadSource(video.dataset.src);
-    player.attachMedia(video);
-} else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-    video.src = video.dataset.src;
-    begin();
-} else {
-    fail(codecError);
-}
+video.addEventListener('ended', () => {
+    if (!activeClip) return;
+    if (reachedBoundary(4)) finishClip();
+    else fail('Rekaman berakhir sebelum batas segmen. Geser timeline atau lanjutkan ke waktu berikutnya.');
+});
+video.addEventListener('error', () => {
+    if (activeClip && video.error) fail([3, 4].includes(video.error.code) ? codecError : unavailable);
+});
+position.addEventListener('input', () => {
+    dragging = true;
+    showPosition(Number(position.value));
+});
+position.addEventListener('change', () => moveTo(Number(position.value)));
+startButton.addEventListener('click', () => moveTo(Number(position.value)));
+document.getElementById('recording-back').addEventListener('click', () => moveTo(Number(position.value) - 300));
+document.getElementById('recording-forward').addEventListener('click', () => moveTo(Number(position.value) + 300));
+
+showPosition(Number(position.value));
+refresh.addEventListener('click', () => void refreshCoverage());
+void refreshCoverage();
+const initialClip = JSON.parse(timeline.dataset.clip);
+if (initialClip) void loadAt(initialClip.start, initialClip);

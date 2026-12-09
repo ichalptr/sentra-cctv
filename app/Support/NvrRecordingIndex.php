@@ -50,17 +50,75 @@ class NvrRecordingIndex
         return $result;
     }
 
+    /** @return list<array{start: int, end: int}> */
+    public function ranges(array $device, int $channel, int $from, int $until): array
+    {
+        $zone = NvrRegistry::recordingTimezone($device['id']);
+        $cacheKey = 'record-day:'.hash('sha256', implode('|', [$device['host'], $device['http_port'], $device['secret'], $zone, $channel, $from, intdiv($until, 30)]));
+
+        return Cache::remember($cacheKey, 30, function () use ($device, $channel, $zone, $from, $until): array {
+            $id = Str::uuid();
+            $offset = 0;
+            $ranges = [];
+            for ($page = 0; $page < 5; $page++) {
+                [$items, $more] = $this->search($device, $channel, $from, $until, 100, $offset, $id);
+                foreach ($items as $item) {
+                    $times = $item->xpath('./*[local-name()="timeSpan"]')[0] ?? null;
+                    $start = $this->timestamp((string) ($times?->xpath('./*[local-name()="startTime"]')[0] ?? ''), $zone);
+                    $end = $this->timestamp((string) ($times?->xpath('./*[local-name()="endTime"]')[0] ?? ''), $zone);
+                    if ($end < $start) {
+                        throw new RuntimeException('index');
+                    }
+                    $start = max($from, $start);
+                    $end = min($until, $end);
+                    if ($start < $end) {
+                        $ranges[] = ['start' => $start, 'end' => $end];
+                    }
+                }
+                if (! $more) {
+                    usort($ranges, fn (array $left, array $right): int => $left['start'] <=> $right['start']);
+                    $merged = [];
+                    foreach ($ranges as $range) {
+                        $last = array_key_last($merged);
+                        if ($last !== null && $range['start'] <= $merged[$last]['end']) {
+                            $merged[$last]['end'] = max($merged[$last]['end'], $range['end']);
+                        } else {
+                            $merged[] = $range;
+                        }
+                    }
+
+                    return $merged;
+                }
+                $offset += count($items);
+            }
+
+            throw new RuntimeException('index');
+        });
+    }
+
     private function firstMatch(array $device, int $channel, int $upper): ?int
+    {
+        [$items] = $this->search($device, $channel, null, $upper, 1, 0, Str::uuid());
+        if ($items === []) {
+            return null;
+        }
+        $start = (string) ($items[0]->xpath('./*[local-name()="timeSpan"]/*[local-name()="startTime"]')[0] ?? '');
+
+        return $this->timestamp($start, NvrRegistry::recordingTimezone($device['id']));
+    }
+
+    /** @return array{list<\SimpleXMLElement>, bool} */
+    private function search(array $device, int $channel, ?int $lower, int $upper, int $limit, int $offset, string $id): array
     {
         $track = $channel.'01';
         $zone = NvrRegistry::recordingTimezone($device['id']);
+        $begin = $lower === null ? '1970-01-01T00:00:00Z' : CarbonImmutable::createFromTimestamp($lower, $zone)->format('Y-m-d\TH:i:s\Z');
         $end = CarbonImmutable::createFromTimestamp($upper, $zone)->format('Y-m-d\TH:i:s\Z');
-        $id = Str::uuid();
         $xml = <<<XML
             <CMSearchDescription>
                 <searchID>{$id}</searchID><trackList><trackID>{$track}</trackID></trackList>
-                <timeSpanList><timeSpan><startTime>1970-01-01T00:00:00Z</startTime><endTime>{$end}</endTime></timeSpan></timeSpanList>
-                <maxResults>1</maxResults><searchResultPostion>0</searchResultPostion>
+                <timeSpanList><timeSpan><startTime>{$begin}</startTime><endTime>{$end}</endTime></timeSpan></timeSpanList>
+                <maxResults>{$limit}</maxResults><searchResultPostion>{$offset}</searchResultPostion>
             </CMSearchDescription>
             XML;
         $url = 'http://'.$device['host'].':'.$device['http_port'].'/ISAPI/ContentMgmt/search';
@@ -77,27 +135,34 @@ class NvrRecordingIndex
         $status = strtoupper(trim((string) ($root->xpath('./*[local-name()="responseStatusStrg"]')[0] ?? '')));
         $count = (string) ($root->xpath('./*[local-name()="numOfMatches"]')[0] ?? '');
         if (in_array($status, ['NO MATCHES', 'OK'], true) && $count === '0') {
-            return null;
+            return [[], false];
         }
-        $item = $root->xpath('./*[local-name()="matchList"]/*[local-name()="searchMatchItem"]')[0] ?? null;
-        if (! in_array($status, ['MORE', 'OK'], true) || $item === null || (string) ($item->xpath('./*[local-name()="trackID"]')[0] ?? '') !== $track) {
+        $items = $root->xpath('./*[local-name()="matchList"]/*[local-name()="searchMatchItem"]') ?: [];
+        if (! in_array($status, ['MORE', 'OK'], true) || $items === []) {
             throw new RuntimeException('index');
         }
-        $start = (string) ($item->xpath('./*[local-name()="timeSpan"]/*[local-name()="startTime"]')[0] ?? '');
-        if (! preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/D', $start)) {
-            throw new RuntimeException('index');
+        foreach ($items as $item) {
+            if ((string) ($item->xpath('./*[local-name()="trackID"]')[0] ?? '') !== $track) {
+                throw new RuntimeException('index');
+            }
         }
 
-        $parsed = date_parse($start);
+        return [$items, $status === 'MORE'];
+    }
+
+    private function timestamp(string $value, string $zone): int
+    {
+        if (! preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/D', $value)) {
+            throw new RuntimeException('index');
+        }
+        $parsed = date_parse($value);
         if ($parsed['warning_count'] || $parsed['error_count']) {
             throw new RuntimeException('index');
         }
 
         // An explicit numeric offset is authoritative. Only the device's Z convention varies.
-        if (str_ends_with($start, 'Z')) {
-            return CarbonImmutable::parse(substr($start, 0, -1), $zone)->timestamp;
-        }
-
-        return CarbonImmutable::parse($start)->timestamp;
+        return str_ends_with($value, 'Z')
+            ? CarbonImmutable::parse(substr($value, 0, -1), $zone)->timestamp
+            : CarbonImmutable::parse($value)->timestamp;
     }
 }

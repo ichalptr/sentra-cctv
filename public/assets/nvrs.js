@@ -1,26 +1,59 @@
-import { createCameraExpansion } from './nvr-expansion.js?v=20261126-1';
+import { createCameraExpansion } from './nvr-expansion.js?v=20261201-console';
 
 const channels = window.SENTRA_NVR_CHANNELS || [];
 const grid = document.getElementById('nvr-grid');
-const filter = document.getElementById('nvr-filter');
+const groupButtons = [...document.querySelectorAll('#nvr-filter button[value]')];
+const playbackUrl = window.SENTRA_PLAYBACK_URL;
 const expansion = createCameraExpansion();
 const camerasPerPage = 9;
 let page = 0;
 let players = [];
 const parked = new Map();
-for (const [id, name] of new Map(channels.map(c => [c.nvr, c.nvrName]))) filter.add(new Option(name, id));
-function player(channel) {
+let selectedNvr = 'all';
+const editor = document.getElementById('live-view-editor');
+const editorForm = document.getElementById('live-view-form');
+const layoutInput = document.getElementById('live-view-layout');
+const mainInput = document.getElementById('live-view-main');
+const cameraInputs = [...editorForm.querySelectorAll('input[name="view-camera"]')];
+const customButton = groupButtons.find(button => button.value === 'custom');
+const storageKey = 'sentra.live-view.' + editor.dataset.user;
+const availableIds = new Set(channels.map(channel => channel.id));
+const limits = { grid: 9, focus: 6 };
+let customView = null;
+try {
+    const stored = JSON.parse(window.localStorage.getItem(storageKey));
+    if (stored && Object.hasOwn(limits, stored.layout) && Array.isArray(stored.cameras)) {
+        const cameras = [...new Set(stored.cameras.filter(id => availableIds.has(id)))].slice(0, limits[stored.layout]);
+        if (cameras.length) {
+            customView = { layout: stored.layout, cameras, main: cameras.includes(stored.main) ? stored.main : cameras[0] };
+        }
+    }
+} catch {
+    // Live View also works when the browser blocks local storage.
+}
+if (customButton) customButton.disabled = !customView;
+
+function player(channel, focused) {
     const tile = document.createElement('article');
     tile.className = 'tile';
     tile.innerHTML = '<div class="video-wrap"><video muted playsinline controls></video><div class="video-notice"><p></p><button type="button">Coba lagi</button></div></div><footer><div><strong></strong><span class="stream-state" aria-live="polite"></span><small class="expanded-hint">Pilih Main stream (HD) untuk resolusi asli. Pergantian kualitas memerlukan koneksi baru.</small></div><div class="camera-actions"><button type="button" class="stream-quality" aria-pressed="false">Main stream (HD)</button><button type="button" class="expand-camera" aria-expanded="false">Perbesar</button></div></footer>';
     tile.setAttribute('aria-label', channel.name);
     tile.querySelector('strong').textContent = channel.name;
+    if (playbackUrl) {
+        const history = document.createElement('a');
+        history.className = 'camera-history';
+        history.href = playbackUrl + '?camera=' + encodeURIComponent(channel.id);
+        history.textContent = 'Buka Playback';
+        tile.querySelector('.camera-actions').prepend(history);
+    }
     const video = tile.querySelector('video');
     const state = tile.querySelector('.stream-state');
     const notice = tile.querySelector('.video-notice');
     const message = notice.querySelector('p');
     const qualityButton = tile.querySelector('.stream-quality');
-    let main = false;
+    let focus = focused;
+    let main = focus && Boolean(channel.mainUrl);
+    let automaticMain = main;
     let suspended = false, waitingForPlaylist = false;
     let hls, timeout, watchdog, retryTimer;
     let retryCount = 0, retryPending = false;
@@ -45,6 +78,11 @@ function player(channel) {
         video.load();
     }
     function fail(text, retry = true) {
+        if (automaticMain && retry) {
+            automaticMain = false;
+            setMainStream(false);
+            return;
+        }
         stop();
         inform(text, 'error');
         if (!retry) return;
@@ -106,16 +144,32 @@ function player(channel) {
     video.addEventListener('error', () => { if (!stopped && !suspended) fail('Video gagal diputar. Periksa format dan koneksi.'); });
     notice.querySelector('button').addEventListener('click', start);
     function setMainStream(enabled) {
-        if (main === enabled) return;
+        if (main === enabled || (enabled && !channel.mainUrl)) return;
         main = enabled;
-        qualityButton.textContent = main ? 'Kembali ke substream' : 'Main stream (HD)';
-        qualityButton.setAttribute('aria-pressed', String(main));
+        updateQualityButton();
         start();
     }
+    function updateQualityButton() {
+        qualityButton.textContent = main ? 'Kembali ke substream' : 'Main stream (HD)';
+        qualityButton.setAttribute('aria-pressed', String(main));
+    }
+    function setFocus(enabled) {
+        if (focus === enabled) {
+            if (!focus && main) setMainStream(false);
+            return;
+        }
+        focus = enabled;
+        automaticMain = focus && Boolean(channel.mainUrl);
+        setMainStream(automaticMain);
+    }
     qualityButton.disabled = !channel.mainUrl;
-    qualityButton.addEventListener('click', () => setMainStream(!main));
+    updateQualityButton();
+    qualityButton.addEventListener('click', () => { automaticMain = false; setMainStream(!main); });
     const expandButton = tile.querySelector('.expand-camera');
-    expandButton.addEventListener('click', () => expansion.toggle(tile, expandButton, () => setMainStream(false)));
+    expandButton.addEventListener('click', () => {
+        const gridMain = main;
+        expansion.toggle(tile, expandButton, () => setMainStream(focus && gridMain));
+    });
     if (!document.hidden) start();
     function park() {
         if (!hls?.levels?.length || stopped || main) return false;
@@ -136,7 +190,7 @@ function player(channel) {
         hls.startLoad(-1);
     }
     function dispose() { stop(); tile.remove(); }
-    return { id: channel.id, tile, dispose, park, resume, visibilityChanged };
+    return { id: channel.id, tile, dispose, park, resume, setFocus, visibilityChanged };
 }
 function stopGrid() {
     expansion.close(false);
@@ -146,16 +200,23 @@ function stopGrid() {
 }
 function render() {
     expansion.close(false);
-    const visible = channels.filter(c => filter.value === 'all' || c.nvr === filter.value);
+    const custom = selectedNvr === 'custom' ? customView : null;
+    const focus = custom?.layout === 'focus';
+    const visible = custom
+        ? channels.filter(c => custom.cameras.includes(c.id))
+        : channels.filter(c => selectedNvr === 'all' || c.nvr === selectedNvr);
+    if (focus) visible.sort((a, b) => Number(b.id === custom.main) - Number(a.id === custom.main));
+    grid.classList.toggle('focus-grid', focus);
+    document.getElementById('live-camera-count').textContent = `${visible.length} kamera terdaftar`;
     grid.closest('.monitor').classList.toggle('has-channels', visible.length > 0);
-    const count = Math.max(1, Math.ceil(visible.length / camerasPerPage));
+    const count = custom ? 1 : Math.max(1, Math.ceil(visible.length / camerasPerPage));
     page = Math.min(page, count - 1);
     document.getElementById('page-status').textContent = `Halaman ${page + 1} dari ${count}`;
     document.getElementById('previous').disabled = page === 0;
     document.getElementById('next').disabled = page >= count - 1;
     document.getElementById('empty').hidden = visible.length > 0;
     if (document.hidden) return;
-    const requested = visible.slice(page * camerasPerPage, (page + 1) * camerasPerPage);
+    const requested = custom ? visible : visible.slice(page * camerasPerPage, (page + 1) * camerasPerPage);
     const ids = new Set(requested.map(c => c.id));
     const current = new Map(players.map(p => [p.id, p]));
     // Retain only the previous page. Parked HLS players have no active downloads.
@@ -168,17 +229,82 @@ function render() {
         else p.dispose();
     }
     players = requested.map((c, index) => {
+        const primary = focus && c.id === custom.main;
         let p = current.get(c.id);
         if (!p) {
             p = parked.get(c.id);
             if (p) { parked.delete(c.id); p.resume(); }
-            else { p = player(c); grid.append(p.tile); }
+            else { p = player(c, primary); grid.append(p.tile); }
         }
+        p.setFocus(primary);
+        p.tile.classList.toggle('focus-primary', primary);
         p.tile.style.order = index;
         return p;
     });
 }
-filter.addEventListener('change', () => { page = 0; render(); });
+function selectGroup(group) {
+    selectedNvr = group;
+    page = 0;
+    for (const button of groupButtons) {
+        button.setAttribute('aria-pressed', String(button.value === group));
+    }
+    render();
+}
+for (const button of groupButtons) {
+    button.addEventListener('click', () => {
+        if (selectedNvr !== button.value) selectGroup(button.value);
+    });
+}
+function selectedCameras() {
+    return cameraInputs.filter(input => input.checked).map(input => input.value);
+}
+function syncEditor() {
+    document.getElementById('live-view-error').hidden = true;
+    const ids = selectedCameras();
+    const layout = layoutInput.value;
+    document.getElementById('live-view-selection').textContent = `${ids.length} dari maksimal ${limits[layout]} kamera dipilih`;
+    document.getElementById('live-view-main-field').hidden = layout !== 'focus';
+    for (const option of mainInput.options) option.disabled = Boolean(option.value) && !ids.includes(option.value);
+    if (!ids.includes(mainInput.value)) mainInput.value = ids[0] || '';
+}
+const editorError = document.getElementById('live-view-error');
+document.getElementById('edit-live-view').addEventListener('click', () => {
+    layoutInput.value = customView?.layout || 'grid';
+    cameraInputs.forEach(input => { input.checked = customView?.cameras.includes(input.value) || false; });
+    syncEditor();
+    if (customView?.main) mainInput.value = customView.main;
+    editorError.hidden = true;
+    editor.showModal();
+});
+document.getElementById('close-live-view').addEventListener('click', () => editor.close());
+editorForm.addEventListener('change', syncEditor);
+editorForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const layout = layoutInput.value;
+    const cameras = selectedCameras();
+    if (!cameras.length || cameras.length > limits[layout]) {
+        editorError.textContent = `Pilih 1 hingga ${limits[layout]} kamera.`;
+        editorError.hidden = false;
+        return;
+    }
+    if (layout === 'focus' && !cameras.includes(mainInput.value)) {
+        editorError.textContent = 'Pilih kamera utama dari daftar kamera yang dicentang.';
+        editorError.hidden = false;
+        return;
+    }
+    const view = { layout, cameras, main: layout === 'focus' ? mainInput.value : null };
+    try {
+        window.localStorage.setItem(storageKey, JSON.stringify(view));
+    } catch {
+        editorError.textContent = 'Browser tidak dapat menyimpan tampilan. Periksa izin penyimpanan situs.';
+        editorError.hidden = false;
+        return;
+    }
+    customView = view;
+    customButton.disabled = false;
+    editor.close();
+    selectGroup('custom');
+});
 document.getElementById('previous').addEventListener('click', () => { page = Math.max(0, page - 1); render(); });
 document.getElementById('next').addEventListener('click', () => { page++; render(); });
 document.addEventListener('visibilitychange', () => {
@@ -191,4 +317,4 @@ window.addEventListener('pageshow', event => {
     if (!event.persisted || document.hidden) return;
     render();
 });
-render();
+selectGroup(customView ? 'custom' : 'all');

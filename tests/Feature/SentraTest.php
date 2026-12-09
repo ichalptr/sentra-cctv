@@ -19,11 +19,13 @@ class SentraTest extends TestCase
         $this->get('/nvr')->assertOk()->assertSee('TECHNOLIFE')->assertSee('Pengaturan')->assertDontSee('/workspace');
         $this->get('/nvr/settings')->assertRedirect('/settings');
         $this->get('/users')->assertRedirect('/settings/users');
-        foreach (['/api/public-camera/status', '/public-camera/semarang-thamrin/player', '/media/street.mp4'] as $url) {
+        foreach (['/api/public-camera/status', '/public-camera/semarang-thamrin/player', '/media/street.mp4', '/api/storage', '/archives/00000000-0000-4000-8000-000000000001/video'] as $url) {
             $this->get($url)->assertNotFound();
         }
         $this->postJson('/api/incidents', [])->assertNotFound();
-        foreach (['/api/policy', '/api/settings', '/api/camera-setup'] as $url) {
+        $this->postJson('/api/storage/run', [])->assertNotFound();
+        $this->postJson('/api/storage/00000000-0000-4000-8000-000000000001/restore-test', [])->assertNotFound();
+        foreach (['/api/policy', '/api/settings', '/api/camera-setup', '/api/storage'] as $url) {
             $this->putJson($url, [])->assertNotFound();
         }
         foreach (['/settings', '/settings/users'] as $url) {

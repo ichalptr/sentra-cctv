@@ -8,6 +8,7 @@ use App\Support\SecurityAudit;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -27,7 +28,7 @@ class NvrController extends Controller
         return view('nvr-settings', ['devices' => $registry->administrative()]);
     }
 
-    public function playback(Request $request, NvrRegistry $registry, NvrRecordingIndex $index): View
+    public function playback(Request $request, NvrRegistry $registry, NvrRecordingIndex $index): View|JsonResponse
     {
         $user = $request->user();
         abort_unless($user->canViewRecordings(), 403);
@@ -37,6 +38,70 @@ class NvrController extends Controller
             $camera = $channels->get($request->string('camera')->toString());
             abort_unless($camera, 404);
         }
+
+        $device = $camera ? $registry->find($camera['nvr']) : null;
+        $period = $device ? $index->oldest($device, $camera['channel']) : null;
+        $oldest = isset($period['oldest']) ? CarbonImmutable::createFromTimestamp($period['oldest'], 'Asia/Jakarta') : null;
+        $now = CarbonImmutable::now('Asia/Jakarta');
+        $day = ($oldest ?? $now)->startOfDay();
+        $warning = null;
+        $clip = null;
+        $chosen = null;
+
+        if ($oldest && $request->has('date')) {
+            $selected = $this->playbackTime($request->string('date')->toString(), 'Y-m-d');
+            if ($selected && $selected->gte($oldest->startOfDay()) && $selected->lte($now->startOfDay())) {
+                $day = $selected;
+            } else {
+                $warning = 'Tanggal pilihan berada di luar periode rekaman.';
+            }
+        }
+
+        if ($oldest && $request->has('start')) {
+            $value = $request->string('start')->toString();
+            $chosen = $this->playbackTime($value, strlen($value) === 16 ? 'Y-m-d\TH:i' : 'Y-m-d\TH:i:s');
+            if (! $chosen || $chosen->lt($oldest) || $chosen->gte($now) || ($request->has('date') && ! $chosen->isSameDay($day))) {
+                $warning = 'Waktu pilihan berada di luar periode. Pilih waktu mulai yang tersedia.';
+            } elseif (! $request->has('date')) {
+                $day = $chosen->startOfDay();
+            }
+        }
+
+        $dayMin = max($day->timestamp, $oldest?->timestamp ?? $day->timestamp);
+        $dayEnd = min($day->addDay()->timestamp, $now->timestamp);
+        if ($request->expectsJson() && $request->boolean('coverage')) {
+            if (! $oldest || ! $device || $warning || $dayMin >= $dayEnd) {
+                return response()->json(['message' => $warning ?? $period['error'] ?? 'Tidak ada rekaman untuk tanggal ini.'], 422);
+            }
+            try {
+                $ranges = $index->ranges($device, $camera['channel'], $dayMin, $dayEnd);
+            } catch (\RuntimeException) {
+                return response()->json(['message' => 'Indeks untuk tanggal ini tidak dapat dibaca dari NVR.'], 503);
+            }
+
+            return response()->json(['ranges' => $ranges, 'until' => $dayEnd]);
+        }
+        if ($chosen && ! $warning && $oldest) {
+            $start = $chosen->timestamp;
+            $end = min($start + 300, $dayEnd);
+            $session = bin2hex(random_bytes(8));
+            Cache::put('recording:v2:'.$user->id.':'.$session, [$camera['nvr'], $camera['channel'], $start, $end], now()->addMinutes(20));
+            SecurityAudit::record('playback.requested', $camera['id'].' '.gmdate('Y-m-d H:i:s', $start).' UTC');
+            $clip = [
+                'start' => $start, 'end' => $end,
+                'url' => route('nvr.recording', ['nvr' => $camera['nvr'], 'channel' => $camera['channel'],
+                    'start' => $start, 'end' => $end, 'session' => $session, 'file' => 'index.m3u8']),
+            ];
+        }
+
+        if ($request->expectsJson()) {
+            if (! $clip) {
+                return response()->json(['message' => $warning ?? $period['error'] ?? 'Tidak ada rekaman untuk waktu ini.'], 422);
+            }
+
+            return response()->json($clip);
+        }
+
         $groups = [];
         foreach ($registry->administrative() as $device) {
             $items = [];
@@ -51,36 +116,20 @@ class NvrController extends Controller
             }
         }
 
-        $period = $camera ? $index->oldest($registry->find($camera['nvr']), $camera['channel']) : null;
-        $oldest = isset($period['oldest']) ? CarbonImmutable::createFromTimestamp($period['oldest'], 'Asia/Jakarta') : null;
-        $now = CarbonImmutable::now('Asia/Jakarta');
-        $url = null;
-        $duration = null;
-        $warning = null;
-        $start = $oldest;
-        if ($request->has('start') && $oldest) {
-            $value = $request->string('start')->toString();
-            $format = strlen($value) === 16 ? 'Y-m-d\TH:i' : 'Y-m-d\TH:i:s';
-            if (! CarbonImmutable::canBeCreatedFromFormat($value, $format)) {
-                $warning = 'Waktu mulai tidak valid.';
-            } else {
-                $chosen = CarbonImmutable::createFromFormat('!'.$format, $value, 'Asia/Jakarta');
-                if ($chosen->format($format) !== $value || $chosen->lt($oldest) || $chosen->gte($now)) {
-                    $warning = 'Waktu pilihan berada di luar periode. Pilih waktu mulai yang tersedia.';
-                } else {
-                    $start = $chosen;
-                    $end = min($start->timestamp + 300, $now->timestamp);
-                    $duration = $end - $start->timestamp;
-                    $session = bin2hex(random_bytes(8));
-                    Cache::put('recording:v2:'.$user->id.':'.$session, [$camera['nvr'], $camera['channel'], $start->timestamp, $end], now()->addMinutes(20));
-                    SecurityAudit::record('playback.requested', $camera['id'].' '.gmdate('Y-m-d H:i:s', $start->timestamp).' UTC');
-                    $url = route('nvr.recording', ['nvr' => $camera['nvr'], 'channel' => $camera['channel'],
-                        'start' => $start->timestamp, 'end' => $end, 'session' => $session, 'file' => 'index.m3u8']);
-                }
-            }
-        }
+        $url = $clip['url'] ?? null;
+        $start = $chosen && ! $warning ? $chosen : CarbonImmutable::createFromTimestamp($dayMin, 'Asia/Jakarta');
 
-        return view('nvr-playback', compact('groups', 'camera', 'period', 'oldest', 'now', 'start', 'url', 'duration', 'warning'));
+        return view('nvr-playback', compact('groups', 'camera', 'period', 'oldest', 'now', 'day', 'dayMin', 'dayEnd', 'start', 'clip', 'url', 'warning'));
+    }
+
+    private function playbackTime(string $value, string $format): ?CarbonImmutable
+    {
+        if (! CarbonImmutable::canBeCreatedFromFormat($value, $format)) {
+            return null;
+        }
+        $time = CarbonImmutable::createFromFormat('!'.$format, $value, 'Asia/Jakarta');
+
+        return $time && $time->format($format) === $value ? $time : null;
     }
 
     public function update(string $nvr, Request $request, NvrRegistry $registry): RedirectResponse

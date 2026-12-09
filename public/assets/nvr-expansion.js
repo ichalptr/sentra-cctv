@@ -33,7 +33,7 @@ export function createCameraExpansion(doc = document) {
         if (!active) return;
         if (event.key === 'Escape') { event.preventDefault(); close(); }
         else if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-            const controls = [...active.tile.querySelectorAll('button:not([disabled]), video[controls]')].filter(element => !element.closest('[hidden]') && element.getClientRects().length);
+            const controls = [...active.tile.querySelectorAll('button:not([disabled]), video[controls], a[href]')].filter(element => !element.closest('[hidden]') && element.getClientRects().length);
             const index = controls.indexOf(doc.activeElement);
             const next = event.shiftKey ? (index <= 0 ? controls.length - 1 : index - 1) : (index + 1) % controls.length;
             event.preventDefault();

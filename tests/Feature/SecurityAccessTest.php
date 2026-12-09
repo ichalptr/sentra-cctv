@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\NvrRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -27,10 +28,6 @@ class SecurityAccessTest extends TestCase
         $this->get('/users')->assertForbidden();
         $this->postJson('/users', [])->assertForbidden();
         $this->patchJson('/users/'.$user->id, ['role' => 'admin'])->assertForbidden();
-        $this->getJson('/api/storage')->assertForbidden();
-        $this->putJson('/api/storage', [])->assertForbidden();
-        $this->postJson('/api/storage/run')->assertForbidden();
-        $this->postJson('/api/storage/00000000-0000-4000-8000-000000000001/restore-test')->assertForbidden();
         foreach (['/settings', '/settings/users'] as $url) {
             $this->get($url)->assertForbidden();
         }
@@ -39,11 +36,10 @@ class SecurityAccessTest extends TestCase
         $this->assertDatabaseHas('security_audit_logs', ['user_id' => $user->id, 'action' => 'access.denied']);
     }
 
-    public function test_recording_permission_is_required_for_the_page_and_file(): void
+    public function test_recording_permission_is_required_for_the_page(): void
     {
         $user = User::factory()->create(['role' => 'hrd', 'camera_permissions' => ['CAM-01'], 'can_view_recordings' => false]);
         $this->actingAs($user)->get('/nvr/playback')->assertForbidden();
-        $this->get('/archives/00000000-0000-4000-8000-000000000001/video')->assertForbidden();
     }
 
     public function test_disabled_account_cannot_log_in_or_keep_using_a_session(): void
@@ -52,7 +48,7 @@ class SecurityAccessTest extends TestCase
 
         $this->post('/login', ['email' => $user->email, 'password' => 'Disabled-Test-12345'])->assertSessionHasErrors('email');
         $this->assertGuest();
-        $this->actingAs($user)->getJson('/api/storage')->assertUnauthorized();
+        $this->actingAs($user)->getJson('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertUnauthorized();
         $this->assertGuest();
         $this->assertDatabaseHas('security_audit_logs', ['action' => 'session.revoked', 'user_id' => $user->id]);
     }
@@ -66,7 +62,7 @@ class SecurityAccessTest extends TestCase
 
         $user = User::where('email', $data['email'])->firstOrFail();
         $this->assertTrue(Hash::check($data['password'], $user->password));
-        $this->assertSame(['CCTV-01'], $user->camera_permissions);
+        $this->assertSame(['nvr-244-d1'], $user->camera_permissions);
         $this->assertSame('hrd', $user->role);
         $this->assertNull($user->remember_token);
         $this->assertDatabaseHas('security_audit_logs', ['action' => 'user.created', 'target' => (string) $user->id]);
@@ -79,7 +75,7 @@ class SecurityAccessTest extends TestCase
         $user = User::factory()->create(['role' => 'manager', 'camera_permissions' => ['nvr-244-d3']]);
         $data = array_replace($this->accountData(), ['email' => $user->email]);
         $this->actingAs($admin)->patch('/users/'.$user->id, $data)->assertRedirect('/settings/users');
-        $this->assertEqualsCanonicalizing(['CCTV-01', 'nvr-244-d3'], $user->fresh()->camera_permissions);
+        $this->assertEqualsCanonicalizing(['nvr-244-d1', 'nvr-244-d3'], $user->fresh()->camera_permissions);
     }
 
     public function test_default_seed_leaves_setup_available(): void
@@ -159,16 +155,6 @@ class SecurityAccessTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_archive_of_an_unassigned_camera_is_hidden_before_reading_disk(): void
-    {
-        $user = User::factory()->create(['role' => 'manager', 'camera_permissions' => ['CAM-01'], 'can_view_recordings' => true]);
-        $id = '00000000-0000-4000-8000-000000000001';
-        DB::table('video_archives')->insert(['id' => $id, 'record_key' => 'ARC-PRIVATE', 'camera_key' => 'CAM-02', 'source_path' => 'private-source', 'destination_root' => 'private-backup', 'file_name' => 'private.mp4', 'bytes' => 1, 'sha256' => str_repeat('a', 64), 'file_modified_at' => now(), 'verified_at' => now(), 'expires_at' => now()->addDay()]);
-
-        $this->actingAs($user)->get('/archives/'.$id.'/video')->assertNotFound()->assertDontSee('private-backup');
-        $this->get('/nvr/playback')->assertOk()->assertDontSee('ARC-PRIVATE');
-    }
-
     public function test_self_password_change_ends_current_session(): void
     {
         $admin = User::factory()->create();
@@ -192,8 +178,11 @@ class SecurityAccessTest extends TestCase
 
     private function accountData(): array
     {
-        DB::table('cameras')->updateOrInsert(['key' => 'CCTV-01'], ['payload' => json_encode(['name' => 'Pintu masuk'])]);
+        app(NvrRegistry::class)->save('nvr-244', [
+            'name' => 'Pintu masuk', 'username' => 'viewer', 'password' => 'Test-only-password',
+            'channels' => [1], 'enabled' => true,
+        ]);
 
-        return ['name' => 'HRD test', 'email' => 'hrd@example.test', 'password' => 'Test-Only-Password-123', 'password_confirmation' => 'Test-Only-Password-123', 'role' => 'hrd', 'is_active' => true, 'can_view_recordings' => false, 'camera_permissions' => ['CCTV-01']];
+        return ['name' => 'HRD test', 'email' => 'hrd@example.test', 'password' => 'Test-Only-Password-123', 'password_confirmation' => 'Test-Only-Password-123', 'role' => 'hrd', 'is_active' => true, 'can_view_recordings' => false, 'camera_permissions' => ['nvr-244-d1']];
     }
 }
