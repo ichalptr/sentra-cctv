@@ -21,6 +21,9 @@
 </header>
 <div id="nvr-filter" class="camera-groups" role="group" aria-label="Filter perangkat NVR">
     <button type="button" value="all" aria-pressed="true">Semua NVR</button>
+    @if(auth()->user()->isAdministrator())
+        <a class="edit-labels" href="{{ route('settings.cameras') }}">Edit label</a>
+    @endif
     @foreach(collect($channels)->pluck('area')->filter(fn ($area) => $area !== '')->unique(fn ($area) => mb_strtolower($area))->sort() as $area)
         <button type="button" class="area-chip" value="area:{{ $area }}" aria-pressed="false">{{ $area }}</button>
     @endforeach

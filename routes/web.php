@@ -17,6 +17,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::redirect('/nvr/settings', '/settings');
         Route::get('/users', fn () => redirect()->route('settings.users'));
         Route::get('/settings', [NvrController::class, 'settings'])->name('settings.nvr');
+        Route::get('/settings/cameras', [NvrController::class, 'settings'])->name('settings.cameras');
         Route::put('/settings/nvr/{nvr}/labels', [NvrController::class, 'labels'])->middleware('throttle:30,1,camera-labels')->name('nvr.labels');
         Route::put('/nvr/{nvr}', [NvrController::class, 'update'])->middleware('throttle:12,1')->name('nvr.update');
         Route::delete('/nvr/{nvr}', [NvrController::class, 'reset'])->middleware('throttle:12,1')->name('nvr.reset');

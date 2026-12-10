@@ -93,11 +93,10 @@ class NvrDownloadController extends Controller
         $zone = NvrRegistry::recordingTimezone($item['nvr']);
         $from = CarbonImmutable::createFromTimestamp($start, $zone);
         $to = CarbonImmutable::createFromTimestamp($end, $zone);
-        $uri = 'rtsp://'.$device['host'].':'.$device['rtsp_port'].'/Streaming/tracks/'.$item['channel'].'01/?starttime='
-            .$from->format('Ymd\THis\Z').'&amp;endtime='.$to->format('Ymd\THis\Z');
-        $xml = '<downloadRequest version="1.0" xmlns="http://www.isapi.org/ver20/XMLSchema"><playbackURI>'.$uri.'</playbackURI></downloadRequest>';
-        $file = tmpfile();
-        abort_if($file === false, 503, 'Penyimpanan sementara tidak tersedia.');
+        $track = '/Streaming/tracks/'.$item['channel'].'01';
+        $times = '?starttime='.$from->format('Ymd\THis\Z').'&endtime='.$to->format('Ymd\THis\Z');
+        $host = 'rtsp://'.$device['host'].':'.$device['rtsp_port'];
+        $uri = $host.$track.'/'.$times;
         $tooLarge = false;
         $limitTransfer = static function (int $total, int $received) use (&$tooLarge): bool {
             $tooLarge = $tooLarge || max($total, $received) > self::MAX_BYTES;
@@ -107,18 +106,45 @@ class NvrDownloadController extends Controller
         if (PHP_SAPI !== 'cli' && (int) ini_get('max_execution_time') > 0 && function_exists('set_time_limit')) {
             set_time_limit(300);
         }
-        try {
-            $response = Http::withDigestAuth($device['username'], Crypt::decryptString($device['secret']))
+        $send = static function (string $uri, bool $get = false) use ($device, $limitTransfer): array {
+            $file = tmpfile();
+            if ($file === false) {
+                throw new RuntimeException('storage');
+            }
+            $url = 'http://'.$device['host'].':'.$device['http_port'].'/ISAPI/ContentMgmt/download';
+            $client = Http::withDigestAuth($device['username'], Crypt::decryptString($device['secret']))
                 ->withoutRedirecting()->connectTimeout(4)->timeout(240)
-                ->withOptions(['proxy' => '', 'sink' => $file, 'progress' => $limitTransfer])
-                ->withBody($xml, 'application/xml')
-                ->post('http://'.$device['host'].':'.$device['http_port'].'/ISAPI/ContentMgmt/download');
-        } catch (ConnectionException|RuntimeException|\InvalidArgumentException) {
+                ->withOptions(['proxy' => '', 'sink' => $file, 'progress' => $limitTransfer]);
+            $xml = '<downloadRequest version="1.0" xmlns="http://www.isapi.org/ver20/XMLSchema"><playbackURI>'
+                .htmlspecialchars($uri, ENT_XML1 | ENT_QUOTES, 'UTF-8').'</playbackURI></downloadRequest>';
+            $response = $get ? $client->get($url, ['playbackURI' => $uri]) : $client->withBody($xml, 'application/xml')->post($url);
+
+            return [$response, $file];
+        };
+        try {
+            [$response, $file] = $send($uri);
+            if ($response->status() === 400 && ! $tooLarge) {
+                $native = app(NvrRecordingIndex::class)->downloadUri($device, $item['channel'], $from, $to);
+                $base = (int) $device['rtsp_port'] === 554 ? 'rtsp://'.$device['host'] : $host;
+                $uri = $native && $native !== $uri ? $native : $base.$track.$times;
+                [$response, $file] = $send($uri);
+            }
+            if (in_array($response->status(), [400, 405], true) && ! $tooLarge) {
+                [$response, $file] = $send($uri, true);
+            }
+        } catch (ConnectionException|RuntimeException|\InvalidArgumentException $error) {
             abort_if($tooLarge, 413, 'File melebihi 1 GiB. Pilih durasi lebih pendek.');
+            abort_if($error->getMessage() === 'storage', 503, 'Penyimpanan sementara tidak tersedia.');
+            abort_if($error->getMessage() === 'denied', 502, 'NVR menolak akses ke indeks rekaman.');
             abort(502, 'Transfer dari NVR gagal. Coba rentang lebih pendek.');
         }
         abort_if(in_array($response->status(), [401, 403], true), 502, 'NVR menolak akses. Periksa izin unduh akun NVR.');
-        abort_unless($response->ok(), 502, 'Unduhan ditolak NVR (HTTP '.$response->status().'). Coba durasi satu menit.');
+        if (! $response->ok()) {
+            rewind($file);
+            $body = fread($file, 4096);
+            $detail = preg_match('~<subStatusCode>([a-zA-Z0-9_-]{1,64})</subStatusCode>~', $body, $match) ? ' · '.$match[1] : '';
+            abort(502, 'Unduhan ditolak NVR (HTTP '.$response->status().$detail.'). Periksa izin unduh dan dukungan ekspor berdasarkan waktu.');
+        }
         $size = fstat($file)['size'];
         abort_if($tooLarge || $size > self::MAX_BYTES, 413, 'File melebihi 1 GiB. Pilih durasi lebih pendek.');
         abort_if($size === 0, 502, 'NVR mengirim file kosong. Periksa waktu rekaman.');

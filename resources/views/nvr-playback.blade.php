@@ -96,7 +96,11 @@
             <div class="rec-devices">
                 @foreach($groups as $group)
                     <section class="rec-device">
-                        <h3>{{ $group['name'] }}</h3>
+                        <h3>{{ $group['name'] }}
+                            @if(auth()->user()->isAdministrator())
+                                <a class="edit-labels" href="{{ route('settings.cameras', ['nvr' => $group['id']]) }}">Edit label</a>
+                            @endif
+                        </h3>
                         <div class="rec-channels">
                             @foreach($group['items'] as $number => $item)
                                 @if($item)

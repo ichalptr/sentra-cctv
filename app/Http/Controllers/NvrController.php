@@ -23,12 +23,19 @@ class NvrController extends Controller
         return view('nvrs', ['channels' => $registry->channels($request->user())]);
     }
 
-    public function settings(NvrRegistry $registry): View
+    public function settings(Request $request, NvrRegistry $registry): View
     {
         $devices = $registry->administrative();
         $areas = collect($devices)->pluck('labels')->flatten(1)->pluck('area')->filter()->uniqueStrict()->sort();
 
-        return view('nvr-settings', compact('devices', 'areas'));
+        $selected = null;
+        if ($request->routeIs('settings.cameras')) {
+            $id = $request->string('nvr', $devices[0]['id'])->toString();
+            $selected = collect($devices)->firstWhere('id', $id);
+            abort_unless($selected, 404);
+        }
+
+        return view('nvr-settings', compact('devices', 'areas', 'selected'));
     }
 
     public function labels(string $nvr, Request $request, NvrRegistry $registry): RedirectResponse
@@ -44,7 +51,7 @@ class NvrController extends Controller
         $registry->saveLabels($nvr, $data['labels']);
         SecurityAudit::record('camera.labels.updated', $nvr);
 
-        return redirect()->route('settings.nvr', ['labels' => $nvr])->with('status', 'Nama dan area kamera '.$device['name'].' disimpan. Muat ulang Live View untuk melihat perubahan.');
+        return redirect()->route('settings.cameras', ['nvr' => $nvr])->with('status', 'Nama dan area kamera '.$device['name'].' disimpan. Muat ulang Live View untuk melihat perubahan.');
     }
 
     public function playback(Request $request, NvrRegistry $registry, NvrRecordingIndex $index): View|JsonResponse
@@ -131,7 +138,7 @@ class NvrController extends Controller
                 }
             }
             if ($items !== []) {
-                $groups[] = ['name' => $device['name'], 'items' => $items];
+                $groups[] = ['id' => $device['id'], 'name' => $device['name'], 'items' => $items];
             }
         }
 

@@ -1,33 +1,41 @@
 @extends('settings-shell')
 @section('settings-content')
+@if($selected)
+<div class="page-head"><div><h2>Label kamera</h2><p>Nama dan area muncul di Live View, pencarian, dan Playback. Nomor channel tetap sama.</p></div></div>
+<nav class="label-devices" aria-label="Pilih NVR untuk mengedit label">
+    @foreach($devices as $device)
+        <a href="{{ route('settings.cameras', ['nvr' => $device['id']]) }}" @if($device['id'] === $selected['id']) aria-current="page" @endif>{{ $device['name'] }}</a>
+    @endforeach
+</nav>
+<datalist id="known-areas">@foreach($areas as $area)<option value="{{ $area }}"></option>@endforeach</datalist>
+<section class="camera-labels">
+    <h3>{{ $selected['name'] }} <small>{{ count($selected['labels']) }} dari {{ $selected['id'] === 'nvr-150' ? 32 : 16 }} channel diberi label</small></h3>
+    <form method="post" action="{{ route('nvr.labels', $selected['id']) }}">
+        @csrf @method('PUT')
+        <input type="hidden" name="label_device" value="{{ $selected['id'] }}">
+        <p>Gunakan nama area yang sama untuk mengelompokkan kamera lintas NVR. Kosongkan kedua kolom untuk menghapus label.</p>
+        <div class="camera-label-row"><strong>Channel</strong><strong>Nama kamera</strong><strong>Area / ruangan</strong></div>
+        <div class="camera-label-list">
+            @foreach(range(1, $selected['id'] === 'nvr-150' ? 32 : 16) as $ch)
+                @php($label = old('label_device') === $selected['id'] ? old("labels.$ch", []) : ($selected['labels'][$ch] ?? []))
+                <div class="camera-label-row">
+                    <span>D{{ $ch }}</span>
+                    <input aria-label="Nama D{{ $ch }}" name="labels[{{ $ch }}][name]" maxlength="60" value="{{ $label['name'] ?? '' }}" placeholder="Contoh: Pintu masuk">
+                    <input aria-label="Area D{{ $ch }}" name="labels[{{ $ch }}][area]" list="known-areas" maxlength="60" value="{{ $label['area'] ?? '' }}" placeholder="Contoh: Resto Kals">
+                </div>
+            @endforeach
+        </div>
+        <button type="submit" class="primary">Simpan nama dan area</button>
+    </form>
+</section>
+@else
 <div class="page-head"><div><h2>Perangkat NVR</h2><p>Pilih perangkat untuk mengatur koneksi dan kamera.</p></div><span class="total">{{ count($devices) }} NVR terdaftar</span></div>
 <section aria-label="Konfigurasi perangkat">
-<datalist id="known-areas">@foreach($areas as $area)<option value="{{ $area }}"></option>@endforeach</datalist>
 <div class="device-list">
         @foreach($devices as $device)
-        @php($editingLabels = request('labels') === $device['id'] || old('label_device') === $device['id'])
-        <details class="device" @if($editingLabels || ($device['id'] === 'nvr-244' && !$device['configured'])) open @endif>
+        <details class="device" @if(($device['id'] === 'nvr-244' && !$device['configured'])) open @endif>
             <summary><span><strong>{{ $device['name'] }}</strong><small>{{ $device['model'] }} · {{ $device['host'] }}</small></span><span class="badge">{{ $device['enabled'] ? 'Dikonfigurasi · cek tayangan' : 'Belum aktif' }}</span></summary>
-            <details class="camera-labels" @if($editingLabels) open @endif>
-                <summary>Nama kamera &amp; area <small>{{ count($device['labels']) }} channel diberi label</small></summary>
-                <form method="post" action="{{ route('nvr.labels', $device['id']) }}">
-                    @csrf @method('PUT')
-                    <input type="hidden" name="label_device" value="{{ $device['id'] }}">
-                    <p>Gunakan area yang sama untuk mengelompokkan kamera lintas NVR. Kosongkan kedua kolom untuk menghapus label di Sentra.</p>
-                    <div class="camera-label-row"><strong>Channel</strong><strong>Nama kamera</strong><strong>Area / ruangan</strong></div>
-                    <div class="camera-label-list">
-                        @foreach(range(1, $device['id'] === 'nvr-150' ? 32 : 16) as $ch)
-                            @php($label = old('label_device') === $device['id'] ? old("labels.$ch", []) : ($device['labels'][$ch] ?? []))
-                            <div class="camera-label-row">
-                                <span>D{{ $ch }}</span>
-                                <input aria-label="Nama D{{ $ch }}" name="labels[{{ $ch }}][name]" maxlength="60" value="{{ $label['name'] ?? '' }}" placeholder="Pintu masuk">
-                                <input aria-label="Area D{{ $ch }}" name="labels[{{ $ch }}][area]" list="known-areas" maxlength="60" value="{{ $label['area'] ?? '' }}" placeholder="Resto Kals">
-                            </div>
-                        @endforeach
-                    </div>
-                    <button type="submit" class="primary">Simpan nama dan area</button>
-                </form>
-            </details>
+            <a class="edit-labels" href="{{ route('settings.cameras', ['nvr' => $device['id']]) }}">Edit label kamera · {{ count($device['labels']) }} sudah diberi label</a>
             <form method="post" action="{{ route('nvr.update', $device['id']) }}" autocomplete="off">@csrf @method('PUT')
                 <div class="fields">
                     <label>Nama / lokasi<input name="name" required maxlength="80" value="{{ $device['name'] }}"></label>
@@ -55,5 +63,6 @@
         </div>
 <details class="guide"><summary>Menjalankan gateway dan memindahkan Sentra ke PC kantor</summary><p>Dari folder aplikasi Laravel, jalankan <code>php artisan sentra:nvr-gateway</code> pada terminal terpisah. PC harus dapat menjangkau NVR melalui LAN. Gateway hanya mendengarkan di loopback; browser mengambil video melalui otorisasi Sentra.</p><p>Gunakan Apache Laragon dengan document root <code>public</code> untuk uji beberapa kamera bersamaan. Server <code>artisan serve</code> Windows hanya untuk pemeriksaan awal dan dapat mengantrekan permintaan video.</p><p>Untuk PC lain, pindahkan source beserta dependensi dan MediaMTX melalui prosedur internal. Jangan mengganti APP_KEY pada database yang sudah berisi kredensial terenkripsi. Gunakan HTTPS bila diakses dari PC lain dan batasi akses ke perangkat ruang security.</p><p>Bila H.265 tidak didukung browser, evaluasi substream H.264 atau konversi gateway secara terpisah. Playback menggunakan izin baca rekaman pada akun NVR.</p></details>
 </section>
+@endif
 @endsection
 @section('scripts')<script src="{{ asset('assets/nvr-settings.js') }}" defer></script>@endsection

@@ -96,6 +96,38 @@ class NvrRecordingIndex
         });
     }
 
+    public function downloadUri(array $device, int $channel, CarbonImmutable $from, CarbonImmutable $to): ?string
+    {
+        [$items] = $this->search($device, $channel, $from->timestamp, $to->timestamp, 100, 0, Str::uuid());
+        foreach ($items as $item) {
+            $uri = trim((string) ($item->xpath('.//*[local-name()="playbackURI"]')[0] ?? ''));
+            $parts = parse_url($uri);
+            if (($parts['scheme'] ?? '') !== 'rtsp' || ($parts['host'] ?? '') !== $device['host']
+                || (int) ($parts['port'] ?? 554) !== (int) $device['rtsp_port']
+                || isset($parts['user']) || isset($parts['pass']) || isset($parts['fragment'])
+                || ! preg_match('~^/Streaming/tracks/'.$channel.'01/?$~iD', $parts['path'] ?? '')) {
+                continue;
+            }
+            // Rebuild from trusted fields. A file match can span much more than the signed clip.
+            parse_str($parts['query'] ?? '', $query);
+            $format = is_string($query['starttime'] ?? null) && str_contains($query['starttime'], '-')
+                ? 'Y-m-d\TH:i:s\Z' : 'Ymd\THis\Z';
+            $start = $from->format($format);
+            $end = $to->format($format);
+            $base = 'rtsp://'.$device['host'].(isset($parts['port']) ? ':'.$parts['port'] : '').$parts['path'];
+            $clip = $base.'?starttime='.$start.'&endtime='.$end;
+            if (($query['starttime'] ?? null) === $start && ($query['endtime'] ?? null) === $end
+                && is_string($query['name'] ?? null) && preg_match('/^[a-zA-Z0-9_.-]{1,128}$/D', $query['name'])
+                && is_string($query['size'] ?? null) && ctype_digit($query['size'])) {
+                $clip .= '&name='.$query['name'].'&size='.$query['size'];
+            }
+
+            return $clip;
+        }
+
+        return null;
+    }
+
     private function firstMatch(array $device, int $channel, int $upper): ?int
     {
         [$items] = $this->search($device, $channel, null, $upper, 1, 0, Str::uuid());

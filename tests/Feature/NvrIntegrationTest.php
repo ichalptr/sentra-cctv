@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\URL;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -143,14 +144,20 @@ class NvrIntegrationTest extends TestCase
             2 => ['name' => 'Gudang arsip', 'area' => 'Area privat'],
         ]])->assertRedirect();
         $this->put('/settings/nvr/nvr-251/labels', ['labels' => [1 => ['name' => 'Kasir', 'area' => 'Resto Kals']]])->assertRedirect();
-        $this->get('/settings')->assertOk()->assertSee('Pintu masuk')->assertSee('Gudang arsip');
+        $this->get('/settings')->assertOk()->assertSee('Label kamera');
+        $this->get('/settings/cameras')->assertOk()->assertSee('Simpan nama dan area');
+        $this->get('/settings/cameras?nvr=nvr-244')->assertOk()->assertSee('value="Pintu masuk"', false)
+            ->assertSee('Gudang arsip')->assertSee('labels[16][area]', false)->assertDontSee('labels[17][name]', false);
+        $this->get('/settings/cameras?nvr=nvr-150')->assertOk()->assertSee('labels[32][name]', false);
+        $this->get('/settings/cameras?nvr=unknown')->assertNotFound();
         $this->assertSame($gateway, $registry->gatewayConfiguration());
         $user = User::factory()->create(['role' => 'hrd', 'is_active' => true, 'camera_permissions' => ['nvr-244-d1', 'nvr-251-d1'], 'can_view_recordings' => true]);
         $this->actingAs($user)->get('/nvr')->assertOk()->assertSee('area:Resto Kals')->assertSee('Pintu masuk')
             ->assertSee('Kasir')->assertDontSee('Area privat')->assertDontSee('Gudang arsip')->assertDontSee('Tampilan saya');
         $this->travelTo(new \DateTimeImmutable('2026-11-30T10:00:00+07:00'));
         $this->fakeIndex();
-        $this->get('/nvr/playback?camera=nvr-244-d1')->assertOk()->assertSee('Pintu masuk · Resto Kals · Lobi · D1')->assertDontSee('Gudang arsip');
+        $this->get('/nvr/playback?camera=nvr-244-d1')->assertOk()->assertSee('Pintu masuk · Resto Kals · Lobi · D1')->assertDontSee('Gudang arsip')->assertDontSee('Edit label');
+        $this->get('/settings/cameras')->assertForbidden();
         $this->put('/settings/nvr/nvr-244/labels', ['labels' => [1 => ['name' => 'X', 'area' => 'Y']]])->assertForbidden();
     }
 
@@ -164,6 +171,37 @@ class NvrIntegrationTest extends TestCase
         $this->put('/settings/nvr/nvr-150/labels', ['labels' => [1 => $row, 32 => $row]])->assertRedirect();
         $this->put('/settings/nvr/nvr-150/labels', ['labels' => [1 => ['name' => '', 'area' => '']]])->assertRedirect();
         $this->assertSame(['Lobi · D1', 'Pintu · Lantai 2 · Lobi · D32'], array_column($registry->channels(), 'name'));
+    }
+
+    public function test_download_retries_with_index_uri_without_exporting_the_whole_file(): void
+    {
+        $this->travelTo(new \DateTimeImmutable('2026-12-10T12:00:00+07:00'));
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration());
+        $user = $this->admin();
+        $start = strtotime('2026-12-09T10:52:57+07:00');
+        $url = URL::temporarySignedRoute('nvr.download', now()->addHour(), [
+            'camera' => 'nvr-244-d1', 'start' => $start, 'end' => $start + 60, 'owner' => $user->id,
+        ]);
+        $bytes = "\x00\x00\x00\x18ftypisom".str_repeat('x', 1000);
+        $challenge = ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'];
+        $index = '<CMSearchResult><responseStatusStrg>OK</responseStatusStrg><matchList><searchMatchItem><trackID>101</trackID>'
+            .'<mediaSegmentDescriptor><playbackURI>rtsp://10.10.20.244/Streaming/tracks/101/?starttime=20261209T100000Z&amp;endtime=20261209T110000Z&amp;name=whole.mp4&amp;size=9999999</playbackURI></mediaSegmentDescriptor>'
+            .'</searchMatchItem></matchList></CMSearchResult>';
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/ISAPI/ContentMgmt/search' => Http::sequence()->push('', 401, $challenge)->push($index)
+                ->push('', 401, $challenge)->push(str_replace('10.10.20.244', 'example.invalid', $index)),
+            '*/ISAPI/ContentMgmt/download' => Http::sequence()->push('', 401, $challenge)->push('Invalid request', 400)
+                ->push('', 401, $challenge)->push($bytes)
+                ->push('', 401, $challenge)->push('', 400)->push('', 401, $challenge)->push('', 400),
+            '*/ISAPI/ContentMgmt/download?*' => Http::sequence()->push('', 401, $challenge)
+                ->push('<ResponseStatus><subStatusCode>badXmlContent</subStatusCode><private>secret</private></ResponseStatus>', 400),
+        ]);
+        $file = $this->actingAs($user)->get($url)->assertOk()->assertDownload('nvr-244-d1_20261209_105257_105357_WIB.mp4');
+        $this->assertSame($bytes, $file->streamedContent());
+        Http::assertSent(fn ($request) => str_contains($request->body(), 'rtsp://10.10.20.244/Streaming/tracks/101/?starttime=20261209T105257Z&amp;endtime=20261209T105357Z</playbackURI>'));
+        $this->getJson($url)->assertStatus(502)->assertSee('badXmlContent')->assertDontSee('secret');
+        Http::assertNotSent(fn ($request) => str_contains(urldecode($request->url()).$request->body(), 'example.invalid'));
     }
 
     public function test_download_clips_are_authorized_and_use_the_nvr_clock(): void

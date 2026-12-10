@@ -208,13 +208,20 @@ h3 { font-size: 16px }
 .camera-search button, #focus-layout { font-size: 14px; font-weight: 600; color: var(--wine) }
 #focus-layout[aria-pressed=true] { color: white; background: var(--wine) }
 .camera-groups .area-chip:not([aria-pressed=true]) { background: var(--selected); color: var(--wine); border-color: #f1d1d6 }
-.camera-labels { margin: 0 18px 16px; border: 1px solid var(--line); border-radius: 10px }
-.camera-labels summary { padding: 12px; font-weight: 600; color: var(--wine) }
-.camera-labels summary small { display: inline; padding-left: 8px; font-weight: 400 }
+.edit-labels { font: 600 14px/1.5 Inter, sans-serif; color: var(--wine); white-space: nowrap; padding: 6px 10px; border-radius: 8px }
+.edit-labels:hover { background: var(--selected); text-decoration: underline }
+.device > .edit-labels { display: inline-block; margin: 0 8px 12px }
+.rec-device h3 { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap }
+.label-devices { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px }
+.label-devices a { border: 1px solid var(--line); background: white; border-radius: 10px; padding: 8px 14px; font-size: 14px; font-weight: 600 }
+.label-devices a[aria-current] { background: var(--wine); color: white }
+.camera-labels { padding: 18px; background: white; border: 1px solid var(--line); border-radius: var(--radius) }
+.camera-labels h3 { font-size: 20px; margin-bottom: 8px }
+.camera-labels h3 small { display: inline-block; font: 400 14px Inter, sans-serif; color: var(--muted); margin-left: 8px }
 .camera-labels form p { font-size: 14px; color: var(--muted); margin-bottom: 8px }
 .camera-label-row { display: grid; grid-template-columns: 62px repeat(2,minmax(0,1fr)); align-items: center; gap: 8px; padding: 4px 0; font-size: 14px }
 .camera-label-row input { min-width: 0; width: 100% }
-.camera-label-list { max-height: 42dvh; overflow: auto; margin-bottom: 12px }
+.camera-label-list { max-height: max(240px, 48dvh); overflow: auto; margin-bottom: 12px }
 .rec-channels a:has(small) { grid-column: span 2 }
 .rec-channels small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: 3px }
 @media(min-width:901px) {
