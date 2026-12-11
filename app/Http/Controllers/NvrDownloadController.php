@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\NvrClipEncoder;
 use App\Support\NvrRecordingIndex;
 use App\Support\NvrRegistry;
 use App\Support\SecurityAudit;
@@ -139,11 +140,18 @@ class NvrDownloadController extends Controller
             abort(502, 'Transfer dari NVR gagal. Coba rentang lebih pendek.');
         }
         abort_if(in_array($response->status(), [401, 403], true), 502, 'NVR menolak akses. Periksa izin unduh akun NVR.');
-        if (! $response->ok()) {
+        if (in_array($response->status(), [400, 405], true) && app(NvrClipEncoder::class)->binary()) {
+            ftruncate($file, 0);
+            rewind($file);
+            foreach (app(NvrClipEncoder::class)->encode($device, $item['channel'], $start, $end) as $chunk) {
+                abort_unless(fwrite($file, $chunk) === strlen($chunk), 503, 'Penyimpanan sementara tidak cukup.');
+            }
+        } elseif (! $response->ok()) {
             rewind($file);
             $body = fread($file, 4096);
             $detail = preg_match('~<subStatusCode>([a-zA-Z0-9_-]{1,64})</subStatusCode>~', $body, $match) ? ' · '.$match[1] : '';
-            abort(502, 'Unduhan ditolak NVR (HTTP '.$response->status().$detail.'). Periksa izin unduh dan dukungan ekspor berdasarkan waktu.');
+            $help = in_array($response->status(), [400, 405], true) ? 'Pasang ffmpeg.exe di storage/app/private/bin pada PC Sentra untuk mengunduh melalui RTSP.' : 'Periksa layanan ekspor NVR.';
+            abort(502, 'Unduhan ditolak NVR (HTTP '.$response->status().$detail.'). '.$help);
         }
         $size = fstat($file)['size'];
         abort_if($tooLarge || $size > self::MAX_BYTES, 413, 'File melebihi 1 GiB. Pilih durasi lebih pendek.');

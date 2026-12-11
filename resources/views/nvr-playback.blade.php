@@ -119,5 +119,5 @@
 @endsection
 @section('scripts')
 @if($oldest && $dayMin < $dayEnd)<script src="{{ asset('assets/hls.min.js') }}"></script>
-<script src="{{ asset('assets/nvr-playback.js') }}?v=20261210-transfer" defer></script>@endif
+<script src="{{ asset('assets/nvr-playback.js') }}?v=20261211-compat" defer></script>@endif
 @endsection

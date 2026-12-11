@@ -21,6 +21,8 @@ let player;
 let request;
 let generation = 0;
 let activeClip = null;
+let preferCompatible = false;
+let usingCompatible = false;
 let firstFrame = null;
 let dragging = false;
 let ranges = null;
@@ -43,6 +45,7 @@ function showPosition(timestamp) {
 
 function stopMedia() {
     activeClip = null;
+    usingCompatible = false;
     firstFrame = null;
     player?.destroy();
     player = null;
@@ -54,6 +57,29 @@ function stopMedia() {
 function fail(message) {
     stopMedia();
     status.textContent = message;
+}
+
+function playCompatible(clip) {
+    if (!clip.compatibleUrl) {
+        fail('Format rekaman gagal diputar. Pasang ffmpeg.exe di storage/app/private/bin pada PC Sentra untuk memutar versi H.264.');
+        return;
+    }
+    preferCompatible = true;
+    if (elapsed() >= 1) {
+        moveTo(Math.min(clip.end - 1, clip.start + Math.floor(elapsed())));
+        return;
+    }
+    usingCompatible = true;
+    player?.destroy();
+    player = null;
+    firstFrame = null;
+    status.textContent = 'Menyiapkan rekaman H.264 di server…';
+    video.src = clip.compatibleUrl;
+    video.play().catch(error => {
+        if (activeClip === clip && usingCompatible && error.name === 'NotAllowedError') {
+            status.textContent = 'Tekan tombol putar pada video untuk mulai.';
+        }
+    });
 }
 
 function indexUrl() {
@@ -146,13 +172,16 @@ async function loadAt(timestamp, prefetched = null) {
                 if (action === generation && activeClip === clip && !video.error) status.textContent = 'Tekan tombol putar pada video untuk mulai.';
             });
         };
-        if (window.Hls?.isSupported()) {
+        if (preferCompatible && clip.compatibleUrl) {
+            playCompatible(clip);
+        } else if (window.Hls?.isSupported()) {
             player = new window.Hls({ manifestLoadingTimeOut: 30000, manifestLoadingMaxRetry: 0, startPosition: 0 });
             player.on(window.Hls.Events.ERROR, (_, data) => {
-                if (!data.fatal || action !== generation || activeClip !== clip) return;
+                if (!data.fatal || action !== generation || activeClip !== clip || usingCompatible) return;
                 const code = data.response?.code;
                 const messages = {401: 'Sesi berakhir. Masuk kembali ke Sentra.', 403: 'Anda tidak memiliki akses rekaman ini.', 503: 'Gateway video kantor belum tersedia.'};
                 if (!messages[code] && data.type !== window.Hls.ErrorTypes.MEDIA_ERROR && reachedBoundary(4)) finishClip();
+                else if ((!code || code < 400) && [codecError, decodeError].includes(playbackMediaError(data))) playCompatible(clip);
                 else fail(messages[code] || playbackMediaError(data));
             });
             player.on(window.Hls.Events.MANIFEST_PARSED, begin);
@@ -162,7 +191,7 @@ async function loadAt(timestamp, prefetched = null) {
             video.src = clip.url;
             begin();
         } else {
-            fail('Pemutar HLS tidak tersedia. Muat ulang Sentra dan periksa apakah hls.min.js berhasil dimuat.');
+            playCompatible(clip);
         }
     } catch (error) {
         if (action === generation) fail(error.name === 'AbortError' || error instanceof TypeError ? unavailable : error.message);
@@ -215,7 +244,10 @@ video.addEventListener('ended', () => {
     else fail('Rekaman berakhir sebelum batas segmen. Geser timeline atau lanjutkan ke waktu berikutnya.');
 });
 video.addEventListener('error', () => {
-    if (activeClip && video.error) fail(playbackMediaError());
+    if (!activeClip || !video.error) return;
+    if (usingCompatible) fail('Pemutaran H.264 dari server terputus. Periksa akses RTSP untuk channel dan waktu ini.');
+    else if ([3, 4].includes(video.error.code)) playCompatible(activeClip);
+    else fail(playbackMediaError());
 });
 position.addEventListener('input', () => {
     dragging = true;

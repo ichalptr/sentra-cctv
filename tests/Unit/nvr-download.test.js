@@ -60,3 +60,33 @@ test('a complete video uses the Sentra filename and a truncated file is rejected
     assert.deepEqual(short.downloads, []);
     assert.match(short.message, /tidak lengkap/);
 });
+
+test('a codec rejection switches the current clip to H.264 once; seeking keeps compatibility mode', async () => {
+    const nodes = new Map();
+    const getElementById = id => {
+        if (!nodes.has(id)) nodes.set(id, { dataset: {}, addEventListener() {}, load() {}, pause() {}, removeAttribute() {}, play: async () => {} });
+        return nodes.get(id);
+    };
+    let fatal, destroyed = 0, instances = 0;
+    class Hls {
+        static isSupported = () => true;
+        static Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+        static ErrorTypes = { MEDIA_ERROR: 'mediaError' };
+        constructor() { instances++; }
+        on(name, fn) { if (name === 'error') fatal = fn; }
+        destroy() { destroyed++; }
+        attachMedia() {}
+        loadSource() {}
+    }
+    const env = { document: { getElementById }, window: { Hls }, AbortController };
+    runInNewContext(source.slice(0, source.indexOf("video.addEventListener('playing'")), env);
+    await env.loadAt(0, { start: 0, end: 300, url: 'index.m3u8', compatibleUrl: '/clip1.mp4' });
+    const event = { fatal: true, type: 'mediaError', details: 'manifestIncompatibleCodecsError' };
+    fatal(null, event);
+    fatal(null, event);
+    assert.equal(destroyed, 1);
+    assert.equal(getElementById('recording-player').src, '/clip1.mp4');
+    await env.loadAt(300, { start: 300, end: 600, url: 'index.m3u8', compatibleUrl: '/clip2.mp4' });
+    assert.equal(instances, 1);
+    assert.equal(getElementById('recording-player').src, '/clip2.mp4');
+});

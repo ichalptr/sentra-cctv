@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\NvrClipEncoder;
 use App\Support\NvrRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -175,6 +177,7 @@ class NvrIntegrationTest extends TestCase
 
     public function test_download_retries_with_index_uri_without_exporting_the_whole_file(): void
     {
+        $this->mock(NvrClipEncoder::class)->shouldReceive('binary')->andReturn(null);
         $this->travelTo(new \DateTimeImmutable('2026-12-10T12:00:00+07:00'));
         app(NvrRegistry::class)->save('nvr-244', $this->configuration());
         $user = $this->admin();
@@ -202,6 +205,39 @@ class NvrIntegrationTest extends TestCase
         Http::assertSent(fn ($request) => str_contains($request->body(), 'rtsp://10.10.20.244/Streaming/tracks/101/?starttime=20261209T105257Z&amp;endtime=20261209T105357Z</playbackURI>'));
         $this->getJson($url)->assertStatus(502)->assertSee('badXmlContent')->assertDontSee('secret');
         Http::assertNotSent(fn ($request) => str_contains(urldecode($request->url()).$request->body(), 'example.invalid'));
+    }
+
+    public function test_d12_uses_authorized_rtsp_clip_after_export_rejection(): void
+    {
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration(['channels' => [12]]));
+        $this->travelTo(new \DateTimeImmutable('2026-12-11T14:43:00+07:00'));
+        $start = strtotime('2026-12-11T00:00:00+07:00');
+        $user = $this->admin();
+        $url = URL::temporarySignedRoute('nvr.download', now()->addHour(), [
+            'camera' => 'nvr-244-d12', 'start' => $start, 'end' => $start + 300, 'owner' => $user->id,
+        ]);
+        $bytes = "\x00\x00\x00\x18ftypisom".str_repeat('x', 100);
+        $encoder = $this->mock(NvrClipEncoder::class);
+        $encoder->shouldReceive('binary')->andReturn('fixture');
+        $encoder->shouldReceive('encode')->twice()->withArgs(fn ($device, $channel, $from, $to) => $device['id'] === 'nvr-244' && $channel === 12 && $from === $start && $to === $start + 300)
+            ->andReturnUsing(static function () use ($bytes): \Generator {
+                yield $bytes;
+            });
+        Http::preventStrayRequests();
+        $challenge = ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'];
+        $rejected = '<ResponseStatus><subStatusCode>badXmlContent</subStatusCode></ResponseStatus>';
+        Http::fake([
+            '*/ISAPI/ContentMgmt/search' => Http::sequence()->push('', 401, $challenge)->push('<CMSearchResult><responseStatusStrg>OK</responseStatusStrg><matchList><searchMatchItem><trackID>1201</trackID></searchMatchItem></matchList></CMSearchResult>'),
+            '*/ISAPI/ContentMgmt/download*' => Http::sequence()->push('', 401, $challenge)->push($rejected, 400)
+                ->push('', 401, $challenge)->push($rejected, 400)->push('', 401, $challenge)->push($rejected, 400),
+        ]);
+        $this->actingAs($user)->getJson($url)->assertOk()->assertDownload('nvr-244-d12_20261211_000000_000500_WIB.mp4')->assertStreamedContent($bytes);
+        // Bind an already authorized playback session for the same D12 interval.
+        $session = '0123456789abcdef';
+        Cache::put('recording:v2:'.$user->id.':'.$session, ['nvr-244', 12, $start, $start + 300]);
+        $preview = route('nvr.recording', ['nvr' => 'nvr-244', 'channel' => 12, 'start' => $start, 'end' => $start + 300, 'session' => $session, 'file' => 'compatible.mp4']);
+        $this->get($preview)->assertOk()->assertHeader('Content-Type', 'video/mp4')->assertStreamedContent($bytes);
+        $this->actingAs($this->admin())->get($preview)->assertNotFound();
     }
 
     public function test_download_clips_are_authorized_and_use_the_nvr_clock(): void

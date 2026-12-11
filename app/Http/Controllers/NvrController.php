@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\NvrClipEncoder;
 use App\Support\NvrRecordingIndex;
 use App\Support\NvrRegistry;
 use App\Support\SecurityAudit;
@@ -15,6 +16,8 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class NvrController extends Controller
 {
@@ -117,6 +120,8 @@ class NvrController extends Controller
                 'start' => $start, 'end' => $end,
                 'url' => route('nvr.recording', ['nvr' => $camera['nvr'], 'channel' => $camera['channel'],
                     'start' => $start, 'end' => $end, 'session' => $session, 'file' => 'index.m3u8']),
+                'compatibleUrl' => app(NvrClipEncoder::class)->binary() ? route('nvr.recording', ['nvr' => $camera['nvr'], 'channel' => $camera['channel'],
+                    'start' => $start, 'end' => $end, 'session' => $session, 'file' => 'compatible.mp4']) : null,
             ];
         }
 
@@ -194,13 +199,34 @@ class NvrController extends Controller
         return $this->proxy($registry, $path, $file);
     }
 
-    public function recording(string $nvr, int $channel, int $start, int $end, string $session, string $file, Request $request, NvrRegistry $registry): Response
+    public function recording(string $nvr, int $channel, int $start, int $end, string $session, string $file, Request $request, NvrRegistry $registry): Response|StreamedResponse
     {
         abort_unless($request->user()->canViewRecordings() && $request->user()->canViewCamera($nvr.'-d'.$channel), 403);
         $row = $registry->find($nvr);
         abort_unless($row['enabled'] && $row['secret'] !== '' && in_array($channel, $row['channels'], true), 404);
         abort_unless($end > $start && $end - $start <= 300 && $end <= now()->timestamp, 404);
         abort_unless(Cache::get('recording:v2:'.$request->user()->id.':'.$session) === [$nvr, $channel, $start, $end], 404);
+        if ($file === 'compatible.mp4') {
+            $chunks = app(NvrClipEncoder::class)->encode($row, $channel, $start, $end);
+            abort_unless($chunks->valid(), 502, 'NVR tidak mengirim video.');
+
+            return response()->stream(function () use ($chunks): void {
+                try {
+                    foreach ($chunks as $chunk) {
+                        echo $chunk;
+                        if (PHP_SAPI !== 'cli' && ob_get_level()) {
+                            ob_flush();
+                        }
+                        flush();
+                        if (connection_aborted()) {
+                            break;
+                        }
+                    }
+                } catch (HttpExceptionInterface) {
+                    // Headers are already sent. The player checks the clip end on EOF.
+                }
+            }, 200, ['Content-Type' => 'video/mp4', 'Cache-Control' => 'private, no-store', 'X-Accel-Buffering' => 'no']);
+        }
         $zone = NvrRegistry::recordingTimezone($nvr);
         $path = sprintf('rec-%s-d%d-%s-%s-%s', $nvr, $channel,
             CarbonImmutable::createFromTimestamp($start, $zone)->format('Ymd\THis\Z'),
