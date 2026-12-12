@@ -14,20 +14,42 @@
         @csrf @method('PUT')
         <input type="hidden" name="label_device" value="{{ $selected['id'] }}">
         <p>Gunakan nama area yang sama untuk mengelompokkan kamera lintas NVR. Kosongkan kedua kolom untuk menghapus label.</p>
-        <div class="camera-label-row"><strong>Channel</strong><strong>Nama kamera</strong><strong>Area / ruangan</strong></div>
+        <div class="label-workbench">
+        <div><div class="camera-label-row"><strong>Channel</strong><strong>Nama kamera</strong><strong>Area / ruangan</strong></div>
         <div class="camera-label-list">
             @foreach(range(1, $selected['id'] === 'nvr-150' ? 32 : 16) as $ch)
                 @php($label = old('label_device') === $selected['id'] ? old("labels.$ch", []) : ($selected['labels'][$ch] ?? []))
-                <div class="camera-label-row">
-                    <span>D{{ $ch }}</span>
+                <div class="camera-label-row" data-label-channel="{{ $ch }}" data-preview-url="{{ $previewChannels->get($ch)['url'] ?? '' }}">
+                    <button type="button" class="preview-channel" aria-label="Lihat {{ $selected['name'] }} D{{ $ch }}">D{{ $ch }}</button>
                     <input aria-label="Nama D{{ $ch }}" name="labels[{{ $ch }}][name]" maxlength="60" value="{{ $label['name'] ?? '' }}" placeholder="Contoh: Pintu masuk">
                     <input aria-label="Area D{{ $ch }}" name="labels[{{ $ch }}][area]" list="known-areas" maxlength="60" value="{{ $label['area'] ?? '' }}" placeholder="Contoh: Resto Kals">
                 </div>
             @endforeach
         </div>
+        </div>
+        <aside class="label-preview" data-label-preview data-device="{{ $selected['name'] }}">
+            <strong data-preview-title>Pratinjau kamera</strong>
+            <div data-preview-screen></div>
+            <p data-preview-status role="status">Pilih channel atau kolom label untuk melihat kameranya.</p>
+            <button type="button" data-preview-retry hidden>Coba lagi</button>
+        </aside></div>
         <button type="submit" class="primary">Simpan nama dan area</button>
     </form>
 </section>
+@if($areas->isNotEmpty())
+<details class="guide"><summary>Tombol area di Live View</summary>
+    <p>Area tetap dapat dicari setelah tombolnya dihapus.</p>
+    @foreach($areas as $area)
+        @php($hidden = in_array(mb_strtolower($area), $hiddenAreas, true))
+        <form class="area-button-setting" method="post" action="{{ route('settings.area-button') }}">
+            @csrf @method('PUT')
+            <input type="hidden" name="area" value="{{ $area }}"><input type="hidden" name="nvr" value="{{ $selected['id'] }}">
+            <input type="hidden" name="visible" value="{{ $hidden ? 1 : 0 }}">
+            <span>{{ $area }}</span><button type="submit">{{ $hidden ? 'Tampilkan tombol' : 'Hapus tombol' }}</button>
+        </form>
+    @endforeach
+</details>
+@endif
 @else
 <div class="page-head"><div><h2>Perangkat NVR</h2><p>Pilih perangkat untuk mengatur koneksi dan kamera.</p></div><span class="total">{{ count($devices) }} NVR terdaftar</span></div>
 <section aria-label="Konfigurasi perangkat">
@@ -65,4 +87,7 @@
 </section>
 @endif
 @endsection
-@section('scripts')<script src="{{ asset('assets/nvr-settings.js') }}" defer></script>@endsection
+@section('scripts')
+@if($selected)<script src="{{ asset('assets/hls.min.js') }}" defer></script>@endif
+<script src="{{ asset('assets/nvr-settings.js') }}?v=20261212-preview" defer></script>
+@endsection

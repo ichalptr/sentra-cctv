@@ -24,7 +24,7 @@
     @if(auth()->user()->isAdministrator())
         <a class="edit-labels" href="{{ route('settings.cameras') }}">Edit label</a>
     @endif
-    @foreach(collect($channels)->pluck('area')->filter(fn ($area) => $area !== '')->unique(fn ($area) => mb_strtolower($area))->sort() as $area)
+    @foreach(collect($channels)->pluck('area')->filter(fn ($area) => $area !== '' && !in_array(mb_strtolower($area), $hiddenAreas, true))->unique(fn ($area) => mb_strtolower($area))->sort() as $area)
         <button type="button" class="area-chip" value="area:{{ $area }}" aria-pressed="false">{{ $area }}</button>
     @endforeach
     @foreach(collect($channels)->unique('nvr') as $channel)

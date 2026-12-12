@@ -76,6 +76,22 @@ class NvrRegistry
         }, $this->all()));
     }
 
+    public function hiddenAreas(): array
+    {
+        return DB::table('workspace_settings')->where('key', 'like', 'live-hide-area:%')->pluck('key')
+            ->map(fn ($key) => Str::after($key, 'live-hide-area:'))->all();
+    }
+
+    public function setAreaButton(string $area, bool $visible): void
+    {
+        $key = 'live-hide-area:'.mb_strtolower(Str::squish($area));
+        if ($visible) {
+            DB::table('workspace_settings')->where('key', $key)->delete();
+        } else {
+            DB::table('workspace_settings')->insertOrIgnore(['key' => $key, 'payload' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+        }
+    }
+
     private function labels(): array
     {
         $labels = [];

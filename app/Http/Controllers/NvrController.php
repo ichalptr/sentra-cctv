@@ -23,13 +23,15 @@ class NvrController extends Controller
 {
     public function index(Request $request, NvrRegistry $registry): View
     {
-        return view('nvrs', ['channels' => $registry->channels($request->user())]);
+        return view('nvrs', ['channels' => $registry->channels($request->user()), 'hiddenAreas' => $registry->hiddenAreas()]);
     }
 
     public function settings(Request $request, NvrRegistry $registry): View
     {
         $devices = $registry->administrative();
-        $areas = collect($devices)->pluck('labels')->flatten(1)->pluck('area')->filter()->uniqueStrict()->sort();
+        $areas = collect($devices)->pluck('labels')->flatten(1)->pluck('area')->filter(fn ($area) => $area !== null && $area !== '')
+            ->unique(fn ($area) => mb_strtolower($area))->sort();
+        $hiddenAreas = $registry->hiddenAreas();
 
         $selected = null;
         if ($request->routeIs('settings.cameras')) {
@@ -38,7 +40,19 @@ class NvrController extends Controller
             abort_unless($selected, 404);
         }
 
-        return view('nvr-settings', compact('devices', 'areas', 'selected'));
+        $previewChannels = $selected ? collect($registry->channels($request->user()))->where('nvr', $selected['id'])->keyBy('channel') : collect();
+
+        return view('nvr-settings', compact('devices', 'areas', 'selected', 'previewChannels', 'hiddenAreas'));
+    }
+
+    public function areaButton(Request $request, NvrRegistry $registry): RedirectResponse
+    {
+        $data = $request->validate(['area' => ['required', 'string', 'max:60'], 'visible' => ['required', 'boolean'],
+            'nvr' => ['required', 'string', 'max:40']]);
+        $registry->find($data['nvr']);
+        $registry->setAreaButton($data['area'], (bool) $data['visible']);
+
+        return redirect()->route('settings.cameras', ['nvr' => $data['nvr']])->with('status', 'Tombol area Live View diperbarui.');
     }
 
     public function labels(string $nvr, Request $request, NvrRegistry $registry): RedirectResponse
@@ -199,7 +213,7 @@ class NvrController extends Controller
         return $this->proxy($registry, $path, $file);
     }
 
-    public function recording(string $nvr, int $channel, int $start, int $end, string $session, string $file, Request $request, NvrRegistry $registry): Response|StreamedResponse
+    public function recording(string $nvr, int $channel, int $start, int $end, string $session, string $file, Request $request, NvrRegistry $registry): Response|StreamedResponse|JsonResponse
     {
         abort_unless($request->user()->canViewRecordings() && $request->user()->canViewCamera($nvr.'-d'.$channel), 403);
         $row = $registry->find($nvr);
@@ -207,10 +221,19 @@ class NvrController extends Controller
         abort_unless($end > $start && $end - $start <= 300 && $end <= now()->timestamp, 404);
         abort_unless(Cache::get('recording:v2:'.$request->user()->id.':'.$session) === [$nvr, $channel, $start, $end], 404);
         if ($file === 'compatible.mp4') {
-            $chunks = app(NvrClipEncoder::class)->encode($row, $channel, $start, $end);
-            abort_unless($chunks->valid(), 502, 'NVR tidak mengirim video.');
+            $errorKey = 'recording:error:'.$request->user()->id.':'.$session;
+            if ($request->boolean('status')) {
+                return response()->json(['message' => Cache::get($errorKey)])->header('Cache-Control', 'private, no-store');
+            }
+            try {
+                $chunks = app(NvrClipEncoder::class)->encode($row, $channel, $start, $end);
+                abort_unless($chunks->valid(), 502, 'NVR tidak mengirim video.');
+            } catch (HttpExceptionInterface $error) {
+                Cache::put($errorKey, $error->getMessage(), now()->addMinutes(20));
+                throw $error;
+            }
 
-            return response()->stream(function () use ($chunks): void {
+            return response()->stream(function () use ($chunks, $errorKey): void {
                 try {
                     foreach ($chunks as $chunk) {
                         echo $chunk;
@@ -222,8 +245,8 @@ class NvrController extends Controller
                             break;
                         }
                     }
-                } catch (HttpExceptionInterface) {
-                    // Headers are already sent. The player checks the clip end on EOF.
+                } catch (HttpExceptionInterface $error) {
+                    Cache::put($errorKey, $error->getMessage(), now()->addMinutes(20));
                 }
             }, 200, ['Content-Type' => 'video/mp4', 'Cache-Control' => 'private, no-store', 'X-Accel-Buffering' => 'no']);
         }

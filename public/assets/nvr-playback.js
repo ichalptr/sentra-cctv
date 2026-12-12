@@ -73,13 +73,25 @@ function playCompatible(clip) {
     player?.destroy();
     player = null;
     firstFrame = null;
-    status.textContent = 'Menyiapkan rekaman H.264 di server…';
+    status.textContent = 'Server sedang mengambil dan menyiapkan rekaman H.264…';
     video.src = clip.compatibleUrl;
     video.play().catch(error => {
         if (activeClip === clip && usingCompatible && error.name === 'NotAllowedError') {
             status.textContent = 'Tekan tombol putar pada video untuk mulai.';
         }
     });
+}
+
+async function compatibleFailure(clip) {
+    const action = generation;
+    let message = 'Pemutar berhenti sebelum klip H.264 selesai. Periksa waktu yang sama di Playback NVR.';
+    try {
+        const url = new URL(clip.compatibleUrl, window.location.href);
+        url.searchParams.set('status', '1');
+        const response = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } });
+        if (response.ok) message = (await response.json()).message || message;
+    } catch { /* Keep the local player message if the status request fails. */ }
+    if (activeClip === clip && generation === action) fail(message);
 }
 
 function indexUrl() {
@@ -181,6 +193,7 @@ async function loadAt(timestamp, prefetched = null) {
                 const code = data.response?.code;
                 const messages = {401: 'Sesi berakhir. Masuk kembali ke Sentra.', 403: 'Anda tidak memiliki akses rekaman ini.', 503: 'Gateway video kantor belum tersedia.'};
                 if (!messages[code] && data.type !== window.Hls.ErrorTypes.MEDIA_ERROR && reachedBoundary(4)) finishClip();
+                else if (clip.compatibleUrl && [502, 503].includes(code)) playCompatible(clip);
                 else if ((!code || code < 400) && [codecError, decodeError].includes(playbackMediaError(data))) playCompatible(clip);
                 else fail(messages[code] || playbackMediaError(data));
             });
@@ -241,11 +254,12 @@ video.addEventListener('timeupdate', () => {
 video.addEventListener('ended', () => {
     if (!activeClip) return;
     if (reachedBoundary(4)) finishClip();
+    else if (usingCompatible) void compatibleFailure(activeClip);
     else fail('Rekaman berakhir sebelum batas segmen. Geser timeline atau lanjutkan ke waktu berikutnya.');
 });
 video.addEventListener('error', () => {
     if (!activeClip || !video.error) return;
-    if (usingCompatible) fail('Pemutaran H.264 dari server terputus. Periksa akses RTSP untuk channel dan waktu ini.');
+    if (usingCompatible) void compatibleFailure(activeClip);
     else if ([3, 4].includes(video.error.code)) playCompatible(activeClip);
     else fail(playbackMediaError());
 });

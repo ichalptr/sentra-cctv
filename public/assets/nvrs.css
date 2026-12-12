@@ -221,6 +221,13 @@ h3 { font-size: 16px }
 .camera-labels form p { font-size: 14px; color: var(--muted); margin-bottom: 8px }
 .camera-label-row { display: grid; grid-template-columns: 62px repeat(2,minmax(0,1fr)); align-items: center; gap: 8px; padding: 4px 0; font-size: 14px }
 .camera-label-row input { min-width: 0; width: 100% }
+.label-workbench { display: grid; grid-template-columns: minmax(0, 3fr) minmax(240px, 2fr); align-items: start; gap: 18px }
+.label-preview { background: var(--selected); border: 1px solid var(--line); border-radius: 8px; padding: 12px }
+.label-preview [data-preview-screen] { aspect-ratio: 16 / 9; background: #14181d; margin: 8px 0 }
+.label-preview video { display: block; width: 100%; height: 100%; object-fit: contain }
+.camera-label-row[data-selected] { background: var(--selected) }
+.area-button-setting { display: flex; gap: 1rem; justify-content: space-between; align-items: center; max-width: 440px; margin: 8px 0 }
+@media(max-width: 760px) { .label-workbench { display: flex; flex-direction: column-reverse } .label-workbench > * { width: 100% } }
 .camera-label-list { max-height: max(240px, 48dvh); overflow: auto; margin-bottom: 12px }
 .rec-channels a:has(small) { grid-column: span 2 }
 .rec-channels small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: 3px }

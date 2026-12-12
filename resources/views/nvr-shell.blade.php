@@ -4,7 +4,7 @@
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title') · Sentra</title>
-    <link rel="stylesheet" href="{{ asset('assets/nvrs.css') }}?v=20261210-labels">
+    <link rel="stylesheet" href="{{ asset('assets/nvrs.css') }}?v=20261212-preview">
     <link rel="stylesheet" href="{{ asset('assets/sentra-brand.css') }}">
 </head>
 <body class="station @yield('station-class')">

@@ -163,6 +163,30 @@ class NvrIntegrationTest extends TestCase
         $this->put('/settings/nvr/nvr-244/labels', ['labels' => [1 => ['name' => 'X', 'area' => 'Y']]])->assertForbidden();
     }
 
+    public function test_d4_preview_and_area_shortcut_use_the_saved_camera_identity(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-244', $this->configuration(['channels' => [7, 4]]));
+        $registry->save('nvr-251', $this->configuration(['channels' => [4]]));
+        $this->actingAs($this->admin())->put('/settings/nvr/nvr-244/labels', ['labels' => [4 => ['name' => 'Pintu', 'area' => 'Basement']]])->assertRedirect();
+        $this->get('/settings/cameras?nvr=nvr-244')->assertOk()->assertSee('data-label-channel="4" data-preview-url="'.route('nvr.stream', ['nvr' => 'nvr-244', 'channel' => 4, 'profile' => 'sub', 'file' => 'index.m3u8']).'"', false)
+            ->assertSee('data-label-channel="3" data-preview-url=""', false);
+        $wall = $this->get('/nvr')->assertOk()->assertSee('value="area:Basement"', false);
+        $channels = collect($wall->viewData('channels'))->keyBy('id');
+        $this->assertSame('Pintu', $channels['nvr-244-d4']['alias']);
+        $this->assertSame('', $channels['nvr-251-d4']['alias']);
+        $this->assertSame('', $channels['nvr-244-d7']['alias']);
+        $this->assertStringContainsString('/nvr-stream/nvr-244/4/sub/', $channels['nvr-244-d4']['url']);
+        $change = ['area' => 'Basement', 'nvr' => 'nvr-244'];
+        $this->put('/settings/cameras/area-button', $change + ['visible' => 0])->assertRedirect();
+        $wall = $this->get('/nvr')->assertOk()->assertDontSee('value="area:Basement"', false);
+        $this->assertSame('Basement', collect($wall->viewData('channels'))->firstWhere('id', 'nvr-244-d4')['area']);
+        $this->put('/settings/cameras/area-button', $change + ['visible' => 1])->assertRedirect();
+        $this->get('/nvr')->assertSee('value="area:Basement"', false);
+        $this->actingAs(User::factory()->create(['role' => 'hrd', 'is_active' => true]))
+            ->put('/settings/cameras/area-button', $change + ['visible' => 0])->assertForbidden();
+    }
+
     public function test_camera_label_validation_and_clearing_do_not_change_other_channels(): void
     {
         $registry = app(NvrRegistry::class);
@@ -207,6 +231,28 @@ class NvrIntegrationTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains(urldecode($request->url()).$request->body(), 'example.invalid'));
     }
 
+    public function test_d1_clip_uses_original_file_identifiers_in_chronological_order(): void
+    {
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration());
+        $device = app(NvrRegistry::class)->find('nvr-244');
+        $uri = 'rtsp://10.10.20.244/Streaming/tracks/101/?starttime=20261109T%sZ&amp;endtime=20261109T%sZ&amp;name=%s&amp;size=50000';
+        $item = static fn ($value) => '<searchMatchItem><trackID>101</trackID><mediaSegmentDescriptor><playbackURI>'.$value.'</playbackURI></mediaSegmentDescriptor></searchMatchItem>';
+        $a = sprintf($uri, '231900', '232200', 'first');
+        $b = sprintf($uri, '232200', '232500', 'second');
+        $fixture = '<CMSearchResult><responseStatusStrg>OK</responseStatusStrg><matchList>'
+            .$item(str_replace('10.10.20.244', '10.10.20.150', $a)).$item($b).$item($a).'</matchList></CMSearchResult>';
+        $challenge = ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'];
+        Http::preventStrayRequests();
+        Http::fake(['*/ISAPI/ContentMgmt/search' => Http::sequence()->push('', 401, $challenge)->push($fixture)
+            ->push('', 401, $challenge)->push(str_replace('232200Z&amp;name=first', '232159Z&amp;name=first', $fixture))]);
+        $start = strtotime('2026-11-09T23:19:17+07:00');
+        $index = app(\App\Support\NvrRecordingIndex::class);
+        $files = $index->filesForClip($device, 1, $start, $start + 300);
+        $this->assertSame([html_entity_decode($a), html_entity_decode($b)], array_column($files, 'uri'));
+        $this->assertSame(17, $start - $files[0]['start']);
+        $this->assertSame([], $index->filesForClip($device, 1, $start, $start + 300));
+    }
+
     public function test_d12_uses_authorized_rtsp_clip_after_export_rejection(): void
     {
         app(NvrRegistry::class)->save('nvr-244', $this->configuration(['channels' => [12]]));
@@ -237,7 +283,12 @@ class NvrIntegrationTest extends TestCase
         Cache::put('recording:v2:'.$user->id.':'.$session, ['nvr-244', 12, $start, $start + 300]);
         $preview = route('nvr.recording', ['nvr' => 'nvr-244', 'channel' => 12, 'start' => $start, 'end' => $start + 300, 'session' => $session, 'file' => 'compatible.mp4']);
         $this->get($preview)->assertOk()->assertHeader('Content-Type', 'video/mp4')->assertStreamedContent($bytes);
+        $this->getJson($preview.'?status=1')->assertOk()->assertJsonPath('message', null);
+        $encoder->shouldReceive('encode')->once()->andThrow(new \Symfony\Component\HttpKernel\Exception\HttpException(502, 'NVR menolak RTSP PLAY (457).'));
+        $this->getJson($preview)->assertStatus(502);
+        $this->getJson($preview.'?status=1')->assertOk()->assertJsonPath('message', 'NVR menolak RTSP PLAY (457).');
         $this->actingAs($this->admin())->get($preview)->assertNotFound();
+        $this->getJson($preview.'?status=1')->assertNotFound();
     }
 
     public function test_download_clips_are_authorized_and_use_the_nvr_clock(): void

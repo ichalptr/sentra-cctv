@@ -128,6 +128,62 @@ class NvrRecordingIndex
         return null;
     }
 
+    /** Select consecutive native files and preserve the recorder's original download identifiers. */
+    public function filesForClip(array $device, int $channel, int $start, int $end): array
+    {
+        [$items] = $this->search($device, $channel, $start, $end, 100, 0, Str::uuid());
+        $zone = NvrRegistry::recordingTimezone($device['id']);
+        $files = [];
+        foreach ($items as $item) {
+            $uri = trim((string) ($item->xpath('.//*[local-name()="playbackURI"]')[0] ?? ''));
+            $parts = parse_url($uri);
+            if (($parts['scheme'] ?? '') !== 'rtsp' || ($parts['host'] ?? '') !== $device['host']
+                || isset($parts['user']) || isset($parts['pass']) || isset($parts['fragment'])
+                || (int) ($parts['port'] ?? 554) !== (int) $device['rtsp_port']
+                || ! preg_match('~^/Streaming/tracks/'.$channel.'01/?$~iD', $parts['path'] ?? '')) {
+                continue;
+            }
+            parse_str($parts['query'] ?? '', $q);
+            if (array_diff(array_keys($q), ['starttime', 'endtime', 'name', 'size'])
+                || ! is_string($q['name'] ?? null) || ! preg_match('/^[\w.-]{1,128}$/D', $q['name'])
+                || ! is_string($q['size'] ?? null) || ! ctype_digit($q['size']) || (int) $q['size'] <= 0) {
+                continue;
+            }
+            $bounds = [];
+            foreach (['starttime', 'endtime'] as $key) {
+                $value = $q[$key] ?? null;
+                if (! is_string($value)) {
+                    continue 2;
+                }
+                $iso = preg_replace('/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/iD', '$1-$2-$3T$4:$5:$6Z', $value);
+                try {
+                    $bounds[] = $this->timestamp(str_replace(' ', 'T', $iso), $zone);
+                } catch (RuntimeException) {
+                    continue 2;
+                }
+            }
+            [$from, $until] = $bounds;
+            if ($from < $end && $until > max($from, $start)) {
+                $files[] = ['uri' => $uri, 'start' => $from, 'end' => $until, 'size' => (int) $q['size']];
+            }
+        }
+        usort($files, fn ($a, $b) => $a['start'] <=> $b['start'] ?: $b['end'] <=> $a['end']);
+        $selected = [];
+        $cursor = $start;
+        foreach ($files as $file) {
+            if ($file['end'] <= $cursor || $file['start'] > $cursor || ($selected && $file['start'] !== $cursor)) {
+                continue;
+            }
+            $selected[] = $file;
+            $cursor = $file['end'];
+            if ($cursor >= $end) {
+                return $selected;
+            }
+        }
+
+        return [];
+    }
+
     private function firstMatch(array $device, int $channel, int $upper): ?int
     {
         [$items] = $this->search($device, $channel, null, $upper, 1, 0, Str::uuid());

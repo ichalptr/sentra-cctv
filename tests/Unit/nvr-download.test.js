@@ -89,4 +89,14 @@ test('a codec rejection switches the current clip to H.264 once; seeking keeps c
     await env.loadAt(300, { start: 300, end: 600, url: 'index.m3u8', compatibleUrl: '/clip2.mp4' });
     assert.equal(instances, 1);
     assert.equal(getElementById('recording-player').src, '/clip2.mp4');
+    const statusRequests = [];
+    env.URL = URL;
+    env.window.location = { href: 'http://sentra.test/nvr/playback' };
+    env.fetch = async url => {
+        statusRequests.push(url.pathname + url.search);
+        return Response.json({ message: 'NVR menolak RTSP PLAY (457).' });
+    };
+    await runInNewContext('compatibleFailure(activeClip)', env);
+    assert.deepEqual(statusRequests, ['/clip2.mp4?status=1']);
+    assert.equal(getElementById('recording-status').textContent, 'NVR menolak RTSP PLAY (457).');
 });
