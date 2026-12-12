@@ -4,11 +4,13 @@ namespace App\Support;
 
 use Carbon\CarbonImmutable;
 use Generator;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Crypt;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
-use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class NvrClipEncoder
 {
@@ -19,7 +21,31 @@ class NvrClipEncoder
         return is_file($local) ? $local : (new ExecutableFinder)->find('ffmpeg');
     }
 
-    /** Read one bounded recording over RTSP and emit fragmented MP4. */
+    public function live(string $nvr, int $channel): Generator
+    {
+        $binary = $this->binary();
+        abort_unless($binary, 503, 'FFmpeg belum tersedia pada server Sentra.');
+        if (PHP_SAPI !== 'cli' && function_exists('set_time_limit')) {
+            set_time_limit(990);
+        }
+
+        yield from $this->gateway($binary, $nvr.'-d'.$channel.'-main', 900, true);
+    }
+
+    private function gateway(string $binary, string $path, int $duration, bool $live = false): Generator
+    {
+        $secret = app(NvrRegistry::class)->readSecret();
+        abort_unless(preg_match('/\A[a-zA-Z0-9-]+\z/', $path) && ctype_alnum($secret), 502, 'Konfigurasi gateway tidak valid.');
+        // Send the local gateway token on stdin, keeping it out of the process arguments.
+        $manifest = "ffconcat version 1.0\nfile 'http://127.0.0.1:8898/".$path."/index.m3u8'\n"
+            ."option headers 'Authorization: Bearer ".$secret."'\noption rw_timeout 25000000\n"
+            .'option live_start_index '.($live ? -2 : 0)."\n";
+        $input = ['-protocol_whitelist', 'pipe,http,tcp', '-f', 'concat', '-safe', '0', '-i', 'pipe:0'];
+
+        yield from $this->convert($binary, $input, $duration, $manifest, $live);
+    }
+
+    /** Read a bounded recording and emit fragmented MP4. */
     public function encode(array $device, int $channel, int $start, int $end): Generator
     {
         $binary = $this->binary();
@@ -29,8 +55,23 @@ class NvrClipEncoder
         if (PHP_SAPI !== 'cli' && function_exists('set_time_limit')) {
             set_time_limit($duration * 2 + 240);
         }
-        $fileReason = 'Indeks tidak memberikan file yang mencakup waktu ini.';
         $emitted = false;
+        try {
+            // A new path starts at the requested time even when the browser has consumed part of the first playlist.
+            $path = NvrRegistry::recordingPath($device['id'], $channel, $start, $end, bin2hex(random_bytes(8)));
+            foreach ($this->gateway($binary, $path, $duration) as $chunk) {
+                $emitted = true;
+                yield $chunk;
+            }
+
+            return;
+        } catch (HttpExceptionInterface $error) {
+            if ($emitted || $error->getStatusCode() === 413) {
+                throw $error;
+            }
+            $gatewayReason = 'Gateway: '.$error->getMessage();
+        }
+        $fileReason = 'Indeks tidak memberikan file yang mencakup waktu ini.';
         try {
             $files = app(NvrRecordingIndex::class)->filesForClip($device, $channel, $start, $end);
             if ($files) {
@@ -47,7 +88,7 @@ class NvrClipEncoder
                 throw $error;
             }
             $fileReason = 'Dekode file asli gagal.';
-        } catch (\Illuminate\Http\Client\ConnectionException) {
+        } catch (ConnectionException) {
             $fileReason = 'Koneksi ekspor file asli terputus.';
         } catch (RuntimeException $error) {
             // Only relay messages created locally; HTTP and process errors may contain secrets.
@@ -65,25 +106,28 @@ class NvrClipEncoder
         $zone = NvrRegistry::recordingTimezone($device['id']);
         $stamp = fn (int $time) => CarbonImmutable::createFromTimestamp($time, $zone)->format('Ymd\THis\Z');
         $auth = rawurlencode($device['username']).':'.rawurlencode(Crypt::decryptString($device['secret']));
-        $uri = 'rtsp://'.$auth.'@'.$device['host'].':'.$device['rtsp_port'].'/Streaming/tracks/'.$channel.'01?starttime='.$stamp($start).'&endtime='.$stamp($end);
+        $uri = 'rtsp://'.$auth.'@'.$device['host'].':'.$device['rtsp_port'].'/Streaming/tracks/'.$channel.'01/?starttime='.$stamp($start).'&endtime='.$stamp($end);
         try {
             yield from $this->convert($binary, ['-rtsp_transport', 'tcp', '-timeout', '15000000', '-i', $uri], $duration);
         } catch (HttpExceptionInterface $error) {
-            abort($error->getStatusCode(), $fileReason.' '.$error->getMessage());
+            abort($error->getStatusCode(), $gatewayReason.' '.$fileReason.' RTSP: '.$error->getMessage());
         }
     }
 
-    private function convert(string $binary, array $input, int $duration): Generator
+    private function convert(string $binary, array $input, int $duration, ?string $manifest = null, bool $live = false): Generator
     {
         $process = new Process([$binary, '-nostdin', '-hide_banner', '-loglevel', 'error', ...$input,
             '-t', (string) $duration, '-map', '0:v:0', '-map', '0:a:0?',
-            '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '2', '-pix_fmt', 'yuv420p', '-bf', '0',
+            '-c:v', 'libx264', '-preset', $live ? 'ultrafast' : 'veryfast', '-threads', '2', '-pix_fmt', 'yuv420p', '-bf', '0',
             '-force_key_frames', 'expr:gte(t,n_forced*2)', '-c:a', 'aac', '-movflags', '+frag_keyframe+empty_moov+default_base_moof',
             '-progress', 'pipe:2', '-f', 'mp4', 'pipe:1']);
+        $process->setInput($manifest);
         $process->setTimeout($duration * 2 + 45);
+        $process->setIdleTimeout(60);
         $seconds = 0;
         $total = 0;
         $progress = '';
+        $pending = '';
         try {
             $process->start();
             foreach ($process as $type => $chunk) {
@@ -94,23 +138,40 @@ class NvrClipEncoder
                     }
                 } else {
                     $total += strlen($chunk);
-                    if ($total > 1073741824) {
+                    if (! $live && $total > 1073741824) {
                         throw new RuntimeException('size');
+                    }
+                    // An empty MP4 header alone must not commit the response or block another source.
+                    if ($pending !== null) {
+                        $pending .= $chunk;
+                        if (! str_contains($pending, 'mdat')) {
+                            if (strlen($pending) > 1048576) {
+                                throw new RuntimeException('invalid header');
+                            }
+
+                            continue;
+                        }
+                        $chunk = $pending;
+                        $pending = null;
                     }
                     yield $chunk;
                 }
             }
-            if (! $process->isSuccessful() || $seconds <= 0 || $seconds < $duration - 1) {
+            if ($pending !== null || ! $process->isSuccessful() || $seconds <= 0 || $seconds < $duration - 1) {
                 throw new RuntimeException('incomplete');
             }
         } catch (\Throwable $error) {
             // Process exceptions and stderr can include the RTSP credentials.
             abort_if($error->getMessage() === 'size', 413, 'File melebihi 1 GiB. Pilih durasi lebih pendek.');
             $reason = match (true) {
+                (bool) preg_match('/(?:HTTP error|Server returned)\s+(\d{3})/i', $progress, $m) => 'Sumber video mengembalikan HTTP '.$m[1].'.',
+                str_contains($progress, 'Invalid data found') => 'Format sumber tidak dikenali FFmpeg.',
+                str_contains($progress, 'matches no streams') => 'Sumber tidak memuat track video.',
+                str_contains($progress, 'Invalid argument') => 'FFmpeg menolak parameter atau format sumber.',
                 (bool) preg_match('/method (DESCRIBE|SETUP|PLAY) failed:\s*(\d{3})/i', $progress, $m) => 'NVR menolak RTSP '.strtoupper($m[1]).' ('.$m[2].').',
                 str_contains($progress, '401 Unauthorized') => 'NVR menolak autentikasi RTSP (401).',
-                stripos($progress, 'timed out') !== false || $error instanceof \Symfony\Component\Process\Exception\ProcessTimedOutException => 'Waktu tunggu FFmpeg habis.',
-                stripos($progress, 'connection refused') !== false => 'Port RTSP menolak koneksi.',
+                stripos($progress, 'timed out') !== false || $error instanceof ProcessTimedOutException => 'Waktu tunggu FFmpeg habis.',
+                stripos($progress, 'connection refused') !== false => 'Sumber menolak koneksi.',
                 str_contains($progress, 'Unknown encoder') => 'Encoder H.264 tidak tersedia pada FFmpeg server.',
                 $seconds > 0 => sprintf('FFmpeg menghasilkan %.1f dari %d detik yang diminta.', $seconds, $duration),
                 default => 'FFmpeg tidak menghasilkan frame video (exit '.($process->getExitCode() ?? 'tidak tersedia').').',

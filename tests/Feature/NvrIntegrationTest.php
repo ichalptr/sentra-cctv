@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Support\NvrClipEncoder;
+use App\Support\NvrRecordingIndex;
 use App\Support\NvrRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\URL;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class NvrIntegrationTest extends TestCase
@@ -246,7 +248,7 @@ class NvrIntegrationTest extends TestCase
         Http::fake(['*/ISAPI/ContentMgmt/search' => Http::sequence()->push('', 401, $challenge)->push($fixture)
             ->push('', 401, $challenge)->push(str_replace('232200Z&amp;name=first', '232159Z&amp;name=first', $fixture))]);
         $start = strtotime('2026-11-09T23:19:17+07:00');
-        $index = app(\App\Support\NvrRecordingIndex::class);
+        $index = app(NvrRecordingIndex::class);
         $files = $index->filesForClip($device, 1, $start, $start + 300);
         $this->assertSame([html_entity_decode($a), html_entity_decode($b)], array_column($files, 'uri'));
         $this->assertSame(17, $start - $files[0]['start']);
@@ -284,7 +286,7 @@ class NvrIntegrationTest extends TestCase
         $preview = route('nvr.recording', ['nvr' => 'nvr-244', 'channel' => 12, 'start' => $start, 'end' => $start + 300, 'session' => $session, 'file' => 'compatible.mp4']);
         $this->get($preview)->assertOk()->assertHeader('Content-Type', 'video/mp4')->assertStreamedContent($bytes);
         $this->getJson($preview.'?status=1')->assertOk()->assertJsonPath('message', null);
-        $encoder->shouldReceive('encode')->once()->andThrow(new \Symfony\Component\HttpKernel\Exception\HttpException(502, 'NVR menolak RTSP PLAY (457).'));
+        $encoder->shouldReceive('encode')->once()->andThrow(new HttpException(502, 'NVR menolak RTSP PLAY (457).'));
         $this->getJson($preview)->assertStatus(502);
         $this->getJson($preview.'?status=1')->assertOk()->assertJsonPath('message', 'NVR menolak RTSP PLAY (457).');
         $this->actingAs($this->admin())->get($preview)->assertNotFound();
@@ -554,6 +556,23 @@ class NvrIntegrationTest extends TestCase
         Http::fake(['http://127.0.0.1:8898/nvr-244-d1-sub/index.m3u8' => Http::response("#EXTM3U\n#EXT-X-MAP:URI=\"$uri\"\n")]);
         $this->actingAs($this->admin())->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertStatus(502)->assertDontSee($uri, false);
         Http::assertSentCount(1);
+    }
+
+    public function test_live_conversion_is_limited_to_the_authorized_main_channel(): void
+    {
+        app(NvrRegistry::class)->save('nvr-244', $this->configuration());
+        $user = User::factory()->create(['role' => 'manager', 'is_active' => true, 'camera_permissions' => ['nvr-244-d1']]);
+        $this->mock(NvrClipEncoder::class)->shouldReceive('live')->once()->with('nvr-244', 1)
+            ->andReturnUsing(static function (): \Generator {
+                yield 'fragment-one';
+                yield 'fragment-two';
+            });
+        $wall = $this->actingAs($user)->get('/nvr')->assertOk();
+        $url = $wall->viewData('channels')[0]['compatibleUrl'];
+        $this->get($url)->assertOk()->assertHeader('Content-Type', 'video/mp4')->assertStreamedContent('fragment-onefragment-two');
+        $this->get('/nvr-stream/nvr-244/2/main/compatible.mp4')->assertForbidden();
+        $this->get('/nvr-stream/nvr-244/1/sub/compatible.mp4')->assertNotFound();
+        $this->get('/nvr-stream/nvr-244/3/main/compatible.mp4')->assertNotFound();
     }
 
     public function test_disabled_or_removed_channel_stops_access_before_gateway_request(): void

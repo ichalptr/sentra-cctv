@@ -2,8 +2,9 @@ $ErrorActionPreference = 'Stop'
 $destination = Join-Path (Split-Path $PSScriptRoot -Parent) 'storage\app\private\bin'
 $binary = Join-Path $destination 'ffmpeg.exe'
 if (Test-Path -LiteralPath $binary -PathType Leaf) {
-    & $binary -version | Select-Object -Index 0
+    $version = & $binary -version
     if ($LASTEXITCODE -ne 0) { throw 'FFmpeg di folder Sentra gagal dijalankan.' }
+    Write-Output $version[0]
     return
 }
 if (-not [Environment]::Is64BitOperatingSystem) { throw 'Paket ini memerlukan Windows 64-bit.' }
@@ -26,8 +27,9 @@ try {
         $entry = $archive.Entries | Where-Object FullName -Match '^imageio_ffmpeg/binaries/ffmpeg[^/]*\.exe$'
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $candidate)
     } finally { $archive.Dispose() }
-    & $candidate -version | Select-Object -Index 0
+    $version = & $candidate -version
     if ($LASTEXITCODE -ne 0) { throw 'FFmpeg gagal dijalankan.' }
+    Write-Output $version[0]
     [IO.Directory]::CreateDirectory($destination) | Out-Null
     [IO.File]::Move($candidate, $binary)
     Write-Output "FFmpeg siap untuk Playback Sentra di $binary"

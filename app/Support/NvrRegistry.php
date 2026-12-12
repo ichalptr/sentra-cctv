@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -140,11 +141,21 @@ class NvrRegistry
                 $channels[] = ['id' => $key, 'nvr' => $nvr['id'], 'name' => $name, 'area' => $area, 'alias' => $alias,
                     'nvrName' => $nvr['name'], 'channel' => $channel,
                     'url' => route('nvr.stream', ['nvr' => $nvr['id'], 'channel' => $channel, 'profile' => 'sub', 'file' => 'index.m3u8']),
+                    'compatibleUrl' => route('nvr.stream', ['nvr' => $nvr['id'], 'channel' => $channel, 'profile' => 'main', 'file' => 'compatible.mp4']),
                     'mainUrl' => route('nvr.stream', ['nvr' => $nvr['id'], 'channel' => $channel, 'profile' => 'main', 'file' => 'index.m3u8'])];
             }
         }
 
         return $channels;
+    }
+
+    public static function recordingPath(string $nvr, int $channel, int $start, int $end, string $session): string
+    {
+        $zone = self::recordingTimezone($nvr);
+
+        return sprintf('rec-%s-d%d-%s-%s-%s', $nvr, $channel,
+            CarbonImmutable::createFromTimestamp($start, $zone)->format('Ymd\THis\Z'),
+            CarbonImmutable::createFromTimestamp($end, $zone)->format('Ymd\THis\Z'), $session);
     }
 
     public function readSecret(): string

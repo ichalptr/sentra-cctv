@@ -39,6 +39,8 @@ function player(channel, focused) {
     let focus = focused;
     let main = focus && Boolean(channel.mainUrl);
     let automaticMain = main;
+    let compatible = false;
+    let generation = 0;
     let suspended = false, waitingForPlaylist = false;
     let hls, timeout, watchdog, retryTimer;
     let retryCount = 0, retryPending = false;
@@ -52,6 +54,7 @@ function player(channel, focused) {
         if (changed) summarize();
     }
     function stop() {
+        generation++;
         stopped = true;
         waitingForPlaylist = false;
         retryPending = false;
@@ -90,24 +93,30 @@ function player(channel, focused) {
         lastAdvance = Date.now();
         if (video.currentTime <= 0) armStartupTimeout();
     }
-    function start() {
+    function start(useCompatible = false) {
         stop(); stopped = false; lastTime = 0; lastAdvance = Date.now();
-        inform(main ? 'Menghubungkan main stream (HD)…' : 'Menghubungkan kamera…');
+        const active = generation;
+        compatible = main && useCompatible && Boolean(channel.compatibleUrl);
+        inform(compatible ? 'Menyiapkan main stream H.264 di server…' : main ? 'Menghubungkan main stream (HD)…' : 'Menghubungkan kamera…');
         armStartupTimeout();
         const url = main ? channel.mainUrl : channel.url;
-        if (window.Hls?.isSupported()) {
+        if (compatible) {
+            video.src = channel.compatibleUrl;
+            play();
+        } else if (window.Hls?.isSupported()) {
             hls = new window.Hls({ maxBufferLength: 8, backBufferLength: 0, liveSyncDurationCount: 2, manifestLoadingTimeOut: 30000, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 1, fragLoadingMaxRetry: 1 });
-            hls.on(window.Hls.Events.MANIFEST_PARSED, play);
+            hls.on(window.Hls.Events.MANIFEST_PARSED, () => { if (generation === active) play(); });
             hls.on(window.Hls.Events.ERROR, (_, data) => {
-                if (!data.fatal || stopped || suspended) return;
+                if (generation !== active || !data.fatal || stopped || suspended) return;
                 const status = data.response?.code;
                 if (status === 401) { fail('Sesi berakhir. Masuk kembali ke Sentra.', false); return; }
                 if (status === 403) { fail('Anda tidak memiliki akses ke kamera ini.', false); return; }
                 if (status === 503) { fail('Gateway video kantor belum tersedia. Mencoba kembali…'); return; }
-                fail(main ? 'Main stream belum dapat diputar. Coba kembali ke substream; format H.265 memerlukan dukungan browser.' : 'Video tidak tersedia atau codec tidak didukung. Periksa gateway dan konfigurasi NVR.');
+                if (main && channel.compatibleUrl && (!status || status < 400)) { start(true); return; }
+                fail(main ? 'Main stream belum tersedia. Periksa sumber video di gateway.' : 'Video tidak tersedia atau codec tidak didukung. Periksa gateway dan konfigurasi NVR.');
             });
             hls.on(window.Hls.Events.LEVEL_UPDATED, () => {
-                if (!waitingForPlaylist || suspended || stopped) return;
+                if (generation !== active || !waitingForPlaylist || suspended || stopped) return;
                 waitingForPlaylist = false;
                 const live = hls.liveSyncPosition;
                 if (Number.isFinite(live)) video.currentTime = live;
@@ -126,10 +135,20 @@ function player(channel, focused) {
         if (stopped || suspended || waitingForPlaylist || video.currentTime <= lastTime) return;
         retryCount = 0;
         lastTime = video.currentTime; lastAdvance = Date.now(); clearTimeout(timeout);
-        inform('Video aktif · ' + (main ? 'Main stream' : 'Substream'), 'playing');
+        inform('Video aktif · ' + (compatible ? 'Main stream H.264' : main ? 'Main stream' : 'Substream'), 'playing');
     });
-    video.addEventListener('error', () => { if (!stopped && !suspended) fail('Video gagal diputar. Periksa format dan koneksi.'); });
-    notice.querySelector('button').addEventListener('click', start);
+    video.addEventListener('error', () => {
+        if (stopped || suspended || !video.error) return;
+        if (main && !compatible && channel.compatibleUrl && [3, 4].includes(video.error.code)) {
+            start(true);
+            return;
+        }
+        fail(compatible ? 'Konversi HD gagal. Periksa FFmpeg dan gateway di PC Sentra.' : 'Video gagal diputar. Periksa format dan koneksi.');
+    });
+    video.addEventListener('ended', () => {
+        if (compatible && !stopped && !suspended && video.ended) start(true);
+    });
+    notice.querySelector('button').addEventListener('click', () => start());
     function setMainStream(enabled) {
         if (main === enabled || (enabled && !channel.mainUrl)) return;
         main = enabled;

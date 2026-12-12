@@ -175,7 +175,7 @@ function playerFixture(initiallyHidden = false, cameraCount = 4) {
     const source = readFileSync(new URL('../../public/assets/nvrs.js', import.meta.url), 'utf8').replace(/^import[^\n]+\n/, '');
     runInNewContext(source, {
         document: doc,
-        window: { Hls, SENTRA_NVR_CHANNELS: Array.from({ length: cameraCount }, (_, i) => i + 1).map(id => ({ id, channel: id, area: id === 1 ? 'Resto Kals' : id === 10 ? 'RESTO KALS' : '', alias: id === 10 ? 'Pintu masuk' : '', nvr: id <= 9 ? 'nvr-244' : 'nvr-251', nvrName: id <= 9 ? '244' : '251', name: `D${id}`, url: `/sub/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
+        window: { Hls, SENTRA_NVR_CHANNELS: Array.from({ length: cameraCount }, (_, i) => i + 1).map(id => ({ id, channel: id, area: id === 1 ? 'Resto Kals' : id === 10 ? 'RESTO KALS' : '', alias: id === 10 ? 'Pintu masuk' : '', nvr: id <= 9 ? 'nvr-244' : 'nvr-251', nvrName: id <= 9 ? '244' : '251', name: `D${id}`, url: `/sub/${id}`, compatibleUrl: `/compatible/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
         createCameraExpansion: () => createCameraExpansion(doc),
         Date: class extends Date { static now() { return now; } },
         setTimeout(fn, delay) { const id = ++timerId; timeouts.set(id, { fn, at: now + delay }); return id; },
@@ -214,6 +214,25 @@ test('real player handlers keep substream on enlargement and reconnect only the 
     assert.equal(sessions[5].url, '/sub/1');
     assert.equal(sessions[5].video, video);
     assert.equal(sessions[4].destroyed, true);
+});
+
+test('unsupported HD uses H.264 only for the selected camera and ignores the previous HLS session', () => {
+    const f = playerFixture();
+    const tile = f.elements.get('nvr-grid').children[0];
+    const button = tile.querySelector('.stream-quality');
+    button.click();
+    const hd = f.sessions.at(-1);
+    hd.handlers.get('error')('error', { fatal: true, details: 'manifestIncompatibleCodecsError', response: { code: 200 } });
+    assert.equal(hd.video.src, '/compatible/1');
+    assert.equal(hd.destroyed, true);
+    assert.ok(f.sessions.slice(1, 4).every(stream => !stream.destroyed));
+    hd.video.currentTime = 1;
+    hd.video.emit('timeupdate');
+    assert.match(tile.querySelector('.stream-state').textContent, /H.264/);
+    button.click();
+    hd.fail(502);
+    assert.equal(f.sessions.at(-1).url, '/sub/1');
+    assert.equal(f.sessions.at(-1).destroyed, false);
 });
 
 test('Alt+Tab preserves all grid sessions even while the first video is loading', () => {

@@ -202,13 +202,20 @@ class NvrController extends Controller
         return redirect()->route('settings.nvr')->with('status', 'Konfigurasi '.$nvr.' di Sentra direset ke nilai awal dan tayangannya dinonaktifkan. Pengaturan serta rekaman pada perangkat NVR tidak berubah.');
     }
 
-    public function stream(string $nvr, int $channel, string $profile, string $file, Request $request, NvrRegistry $registry): Response
+    public function stream(string $nvr, int $channel, string $profile, string $file, Request $request, NvrRegistry $registry): Response|StreamedResponse
     {
         $row = $registry->find($nvr);
         abort_unless($row['enabled'] && $row['secret'] !== '' && in_array($channel, $row['channels'], true), 404);
         abort_unless($request->user()->canViewCamera($nvr.'-d'.$channel), 403);
         abort_unless(in_array($profile, ['main', 'sub'], true) && preg_match('/\A[a-zA-Z0-9_-]+\.(m3u8|mp4|m4s|ts)\z/', $file), 404);
         $path = $nvr.'-d'.$channel.'-'.$profile;
+        if ($file === 'compatible.mp4') {
+            abort_unless($profile === 'main', 404);
+            $chunks = app(NvrClipEncoder::class)->live($nvr, $channel);
+            abort_unless($chunks->valid(), 502, 'Gateway tidak mengirim video.');
+
+            return $this->mp4($chunks);
+        }
 
         return $this->proxy($registry, $path, $file);
     }
@@ -233,29 +240,33 @@ class NvrController extends Controller
                 throw $error;
             }
 
-            return response()->stream(function () use ($chunks, $errorKey): void {
-                try {
-                    foreach ($chunks as $chunk) {
-                        echo $chunk;
-                        if (PHP_SAPI !== 'cli' && ob_get_level()) {
-                            ob_flush();
-                        }
-                        flush();
-                        if (connection_aborted()) {
-                            break;
-                        }
-                    }
-                } catch (HttpExceptionInterface $error) {
-                    Cache::put($errorKey, $error->getMessage(), now()->addMinutes(20));
-                }
-            }, 200, ['Content-Type' => 'video/mp4', 'Cache-Control' => 'private, no-store', 'X-Accel-Buffering' => 'no']);
+            return $this->mp4($chunks, $errorKey);
         }
-        $zone = NvrRegistry::recordingTimezone($nvr);
-        $path = sprintf('rec-%s-d%d-%s-%s-%s', $nvr, $channel,
-            CarbonImmutable::createFromTimestamp($start, $zone)->format('Ymd\THis\Z'),
-            CarbonImmutable::createFromTimestamp($end, $zone)->format('Ymd\THis\Z'), $session);
+        $path = NvrRegistry::recordingPath($nvr, $channel, $start, $end, $session);
 
         return $this->proxy($registry, $path, $file);
+    }
+
+    private function mp4(\Generator $chunks, ?string $errorKey = null): StreamedResponse
+    {
+        return response()->stream(function () use ($chunks, $errorKey): void {
+            try {
+                foreach ($chunks as $chunk) {
+                    echo $chunk;
+                    if (PHP_SAPI !== 'cli' && ob_get_level()) {
+                        ob_flush();
+                    }
+                    flush();
+                    if (connection_aborted()) {
+                        break;
+                    }
+                }
+            } catch (HttpExceptionInterface $error) {
+                if ($errorKey !== null) {
+                    Cache::put($errorKey, $error->getMessage(), now()->addMinutes(20));
+                }
+            }
+        }, 200, ['Content-Type' => 'video/mp4', 'Cache-Control' => 'private, no-store', 'X-Accel-Buffering' => 'no']);
     }
 
     private function proxy(NvrRegistry $registry, string $path, string $file): Response
