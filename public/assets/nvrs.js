@@ -1,5 +1,4 @@
 import { createCameraExpansion } from './nvr-expansion.js?v=20261201-console';
-
 const channels = window.SENTRA_NVR_CHANNELS || [];
 const grid = document.getElementById('nvr-grid');
 const groupButtons = [...document.querySelectorAll('#nvr-filter button[value]')];
@@ -21,7 +20,7 @@ let dirty = false;
 function player(channel, focused) {
     const tile = document.createElement('article');
     tile.className = 'tile';
-    tile.innerHTML = '<div class="video-wrap"><video muted playsinline controls></video><div class="video-notice"><p></p><button type="button">Coba lagi</button></div></div><footer><div><strong></strong><span class="stream-state" aria-live="polite"></span><small class="expanded-hint">Pilih Main stream (HD) untuk resolusi asli. Pergantian kualitas memerlukan koneksi baru.</small></div><div class="camera-actions"><button type="button" class="stream-quality" aria-pressed="false">Main stream (HD)</button><button type="button" class="expand-camera" aria-expanded="false">Perbesar</button></div></footer>';
+    tile.innerHTML = '<div class="video-wrap"><video muted playsinline controls tabindex="-1"></video><div class="video-notice"><p></p><button type="button">Coba lagi</button></div><div class="osd"><div class="osd-id"><span class="stream-state" aria-live="polite"></span><strong></strong><small class="expanded-hint">Pilih Main stream (HD) untuk resolusi asli. Pergantian kualitas memerlukan koneksi baru.</small></div><div class="camera-actions"><button type="button" class="stream-quality" aria-pressed="false">Main stream (HD)</button><button type="button" class="expand-camera" aria-expanded="false">Perbesar</button></div></div></div>';
     tile.setAttribute('aria-label', channel.name);
     tile.querySelector('strong').textContent = channel.name;
     tile.querySelector('strong').title = channel.name;
@@ -45,10 +44,12 @@ function player(channel, focused) {
     let retryCount = 0, retryPending = false;
     let stopped = false, lastTime = 0, lastAdvance = Date.now();
     function inform(text, kind = 'waiting') {
+        const changed = state.dataset.state !== kind;
         state.textContent = kind === 'error' ? 'Video belum tersedia' : text;
         state.dataset.state = kind;
         message.textContent = text;
         notice.hidden = kind === 'playing';
+        if (changed) summarize();
     }
     function stop() {
         stopped = true;
@@ -156,6 +157,12 @@ function player(channel, focused) {
         const gridMain = main;
         expansion.toggle(tile, expandButton, () => setMainStream(focus && gridMain));
     });
+    // Double-click a tile to enlarge it, like a recorder's own client. Buttons and links keep their own behavior.
+    tile.addEventListener('dblclick', event => {
+        if (tile.classList.contains('is-expanded') || event.target?.closest?.('button, a')) return;
+        event.preventDefault?.();
+        expandButton.click();
+    });
     if (!document.hidden) start();
     function park() {
         if (!hls?.levels?.length || stopped || main) return false;
@@ -176,7 +183,15 @@ function player(channel, focused) {
         hls.startLoad(-1);
     }
     function dispose() { stop(); tile.remove(); }
-    return { id: channel.id, tile, dispose, park, resume, setFocus, visibilityChanged };
+    return { id: channel.id, tile, dispose, park, resume, setFocus, visibilityChanged, status: () => state.dataset.state };
+}
+function summarize() {
+    const counts = { playing: 0, waiting: 0, error: 0 };
+    for (const p of players) {
+        const kind = p.status();
+        counts[kind in counts ? kind : 'waiting']++;
+    }
+    for (const kind of Object.keys(counts)) document.getElementById('count-' + kind).textContent = String(counts[kind]);
 }
 function stopGrid() {
     expansion.close(false);
@@ -232,6 +247,9 @@ function render() {
         p.tile.style.order = index;
         return p;
     });
+    // The wall sizes itself to the cameras on this page: one, two, four, six or nine tiles.
+    grid.dataset.count = String(players.length);
+    summarize();
 }
 function selectGroup(group) {
     selectedNvr = group;
@@ -270,6 +288,19 @@ document.addEventListener('visibilitychange', () => {
     if (!document.hidden && (dirty || players.length === 0)) render();
     else players.forEach(p => p.visibilityChanged());
 });
+const wallButton = document.getElementById('wall-mode');
+function setWallMode(on) {
+    document.body.classList.toggle('wall-mode', on);
+    wallButton.setAttribute('aria-pressed', String(on));
+    wallButton.textContent = on ? 'Keluar layar penuh' : 'Layar penuh';
+}
+wallButton.addEventListener('click', () => {
+    const on = !document.body.classList.contains('wall-mode');
+    setWallMode(on);
+    if (on) document.documentElement?.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+});
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setWallMode(false); });
 window.addEventListener('pagehide', stopGrid);
 window.addEventListener('pageshow', event => {
     if (!event.persisted || document.hidden) return;

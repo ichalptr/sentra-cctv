@@ -43,6 +43,22 @@ function showPosition(timestamp) {
     position.setAttribute('aria-valuetext', label);
 }
 
+function renderTicks() {
+    const ticks = document.getElementById('recording-ticks');
+    if (!ticks) return;
+    const span = Math.max(1, last + 1 - first);
+    const step = span > 12 * 3600 ? 3 : span > 6 * 3600 ? 2 : 1;
+    const marks = [];
+    for (let hour = Math.ceil((first - midnight) / 3600); midnight + hour * 3600 <= last; hour++) {
+        if (hour % step) continue;
+        const mark = document.createElement('span');
+        mark.style.left = ((midnight + hour * 3600 - first) / span * 100) + '%';
+        mark.textContent = String(hour).padStart(2, '0') + ':00';
+        marks.push(mark);
+    }
+    ticks.replaceChildren(...marks);
+}
+
 function stopMedia() {
     activeClip = null;
     usingCompatible = false;
@@ -114,6 +130,7 @@ async function refreshCoverage() {
         last = data.until - 1;
         position.max = String(last);
         document.getElementById('recording-day-end').textContent = timeLabel(last);
+        renderTicks();
         coverage.dataset.status = 'ready';
         const rangeList = document.getElementById('recording-range-list');
         coverage.replaceChildren();
@@ -273,6 +290,7 @@ document.getElementById('recording-back').addEventListener('click', () => moveTo
 document.getElementById('recording-forward').addEventListener('click', () => moveTo(Number(position.value) + 300));
 
 showPosition(Number(position.value));
+renderTicks();
 refresh.addEventListener('click', () => void refreshCoverage());
 void refreshCoverage();
 const initialClip = JSON.parse(timeline.dataset.clip);

@@ -1,5 +1,6 @@
 @extends('nvr-shell')
 @section('title', 'Playback')
+@section('station-class', 'playback-station')
 @section('content')
 <div class="page-head"><h1>Playback</h1></div>
 <div class="playback-desk">
@@ -63,8 +64,11 @@
                             <label for="recording-position">Timeline rekaman</label>
                             <output for="recording-position" id="recording-clock">{{ $start->format('H:i:s') }} WIB</output>
                         </div>
-                        <div id="recording-coverage" class="recording-coverage" aria-hidden="true"></div>
-                        <input id="recording-position" type="range" min="{{ $dayMin }}" max="{{ $dayEnd - 1 }}" value="{{ $start->timestamp }}" step="1">
+                        <div class="timeline-track">
+                            <div id="recording-coverage" class="recording-coverage" aria-hidden="true"></div>
+                            <input id="recording-position" type="range" min="{{ $dayMin }}" max="{{ $dayEnd - 1 }}" value="{{ $start->timestamp }}" step="1">
+                        </div>
+                        <div id="recording-ticks" class="timeline-ticks" aria-hidden="true"></div>
                         <div class="timeline-bounds">
                             <span>{{ \Carbon\CarbonImmutable::createFromTimestamp($dayMin, 'Asia/Jakarta')->format('H:i:s') }}</span>
                             <span id="recording-day-end">{{ \Carbon\CarbonImmutable::createFromTimestamp($dayEnd - 1, 'Asia/Jakarta')->format('H:i:s') }}</span>
@@ -119,5 +123,5 @@
 @endsection
 @section('scripts')
 @if($oldest && $dayMin < $dayEnd)<script src="{{ asset('assets/hls.min.js') }}"></script>
-<script src="{{ asset('assets/nvr-playback.js') }}?v=20261211-recorded-files" defer></script>@endif
+<script src="{{ asset('assets/nvr-playback.js') }}?v=20261212-console" defer></script>@endif
 @endsection

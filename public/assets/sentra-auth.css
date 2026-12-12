@@ -1,0 +1,12 @@
+/* Login and first-run setup. Tokens and controls come from nvrs.css. */
+.auth-page { display: grid; place-items: center; padding: 32px 16px }
+.login-card { inline-size: min(420px, 100%); padding: 32px; background: var(--plate); border: 1px solid var(--line); border-radius: 10px }
+.login-card .workspace-brand { margin-bottom: 28px }
+.login-card h1 { font-size: 22px }
+.login-intro { margin: 8px 0 20px; color: var(--muted) }
+.login-card form { display: grid; gap: 14px }
+.login-card label { display: grid; gap: 4px; color: var(--muted); font-size: 13px }
+.login-card input { inline-size: 100%; min-block-size: 42px; color: var(--ink); font-size: 15px }
+.login-card .primary { min-block-size: 42px; margin-top: 6px }
+.login-foot { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px }
+@media (max-width: 480px) { .login-card { padding: 24px 20px } }
