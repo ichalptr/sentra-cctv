@@ -494,10 +494,44 @@ class NvrIntegrationTest extends TestCase
         $this->assertCount(16, app(NvrRegistry::class)->find('nvr-244')['channels']);
     }
 
+    public function test_custom_http_ports_are_used_for_recording_search_and_do_not_replace_rtsp_ports(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $this->actingAs($this->admin())->get('/settings')->assertOk()
+            ->assertSee('10.10.20.246:8022')->assertSee('10.10.20.249:8017')->assertSee('10.10.20.250:8001');
+        $this->assertSame([], $registry->channels());
+        $this->put('/nvr/nvr-246', $this->configuration(['http_port' => 8022, 'rtsp_port' => 8554]))->assertRedirect('/settings');
+        $this->assertStringContainsString('10.10.20.246:8554/Streaming/Channels/102', $registry->gatewayConfiguration());
+        Http::preventStrayRequests();
+        Http::fake(['http://10.10.20.246:8022/ISAPI/ContentMgmt/search' => Http::sequence()
+            ->push('', 401, ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'])
+            ->push('<CMSearchResult><responseStatusStrg>NO MATCHES</responseStatusStrg><numOfMatches>0</numOfMatches></CMSearchResult>')]);
+        $this->get('/nvr/playback?camera=nvr-246-d1')->assertOk()->assertSee('Tidak ada rekaman');
+        Http::assertSent(fn ($request) => $request->url() === 'http://10.10.20.246:8022/ISAPI/ContentMgmt/search');
+        $this->delete('/nvr/nvr-246')->assertRedirect('/settings');
+        $this->assertSame(8022, $registry->find('nvr-246')['http_port']);
+        $this->assertFalse($registry->find('nvr-246')['enabled']);
+    }
+
+    public function test_directory_opens_only_the_selected_account_with_grouped_camera_permissions(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-246', $this->configuration(['name' => 'Produksi']));
+        $registry->save('nvr-244', $this->configuration());
+        $registry->saveLabels('nvr-246', [1 => ['name' => 'Pintu <utara>', 'area' => 'Gudang']]);
+        $user = User::factory()->create(['role' => 'hrd', 'camera_permissions' => ['nvr-246-d1']]);
+        $this->actingAs($this->admin())->get('/settings/users')->assertOk()->assertSee($user->email)->assertDontSee('camera_permissions[]');
+        $this->get('/settings/users?account='.$user->id)->assertOk()
+            ->assertSee('Pintu <utara>')->assertDontSee('Pintu <utara>', false)
+            ->assertSee('value="nvr-246-d1" checked', false)->assertDontSee('value="nvr-244-d1" checked', false);
+        $this->get('/settings/users?account=new')->assertOk()->assertSee('Buat akun')->assertDontSee('value="nvr-246-d1" checked', false);
+        $this->actingAs($user)->get('/settings/users?account=new')->assertForbidden();
+    }
+
     public function test_invalid_nvr_target_channels_and_missing_credentials_are_rejected(): void
     {
         $this->actingAs($this->admin());
-        $this->putJson('/nvr/nvr-250', $this->configuration())->assertNotFound();
+        $this->putJson('/nvr/nvr-999', $this->configuration())->assertNotFound();
         $this->putJson('/nvr/nvr-244', $this->configuration(['password' => null]))->assertUnprocessable()->assertJsonValidationErrors('password');
         $this->putJson('/nvr/nvr-244', $this->configuration(['channels' => [17]]))->assertUnprocessable()->assertJsonValidationErrors('channels.0');
         $this->putJson('/nvr/nvr-244', $this->configuration(['channels' => [1, 1]]))->assertUnprocessable()->assertJsonValidationErrors('channels.0');
@@ -612,7 +646,7 @@ class NvrIntegrationTest extends TestCase
         $this->assertSame(['127.0.0.1'], $configuration['authInternalUsers'][0]['ips']);
         $this->assertSame([['action' => 'read', 'path' => '']], $configuration['authInternalUsers'][0]['permissions']);
         $this->assertFalse($configuration['api']);
-        $this->assertSame(6, count($registry->administrative()));
+        $this->assertCount(9, $registry->administrative());
     }
 
     public function test_connection_failure_returns_unavailable_without_internal_error(): void

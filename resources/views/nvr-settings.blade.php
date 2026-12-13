@@ -51,12 +51,12 @@
 </details>
 @endif
 @else
-<div class="page-head"><div><h2>Perangkat NVR</h2><p>Pilih perangkat untuk mengatur koneksi dan kamera.</p></div><span class="total">{{ count($devices) }} NVR terdaftar</span></div>
+<div class="page-head"><div><h2>Perangkat NVR</h2><p>Port HTTP digunakan untuk indeks dan unduhan rekaman. Port RTSP digunakan untuk video.</p></div><span class="total">{{ count($devices) }} NVR terdaftar</span></div>
 <section aria-label="Konfigurasi perangkat">
 <div class="device-list">
         @foreach($devices as $device)
         <details class="device" @if(($device['id'] === 'nvr-244' && !$device['configured'])) open @endif>
-            <summary><span><strong>{{ $device['name'] }}</strong><small>{{ $device['model'] }} · {{ $device['host'] }}</small></span><span class="badge">{{ $device['enabled'] ? 'Dikonfigurasi · cek tayangan' : 'Belum aktif' }}</span></summary>
+            <summary><span><strong>{{ $device['name'] }}</strong><small>{{ $device['model'] }} · {{ $device['host'] }}:{{ $device['http_port'] }} · RTSP {{ $device['rtsp_port'] }}</small></span><span class="badge">{{ $device['enabled'] ? 'Dikonfigurasi · cek tayangan' : 'Belum aktif' }}</span></summary>
             <a class="edit-labels" href="{{ route('settings.cameras', ['nvr' => $device['id']]) }}">Edit label kamera · {{ count($device['labels']) }} sudah diberi label</a>
             <form method="post" action="{{ route('nvr.update', $device['id']) }}" autocomplete="off">@csrf @method('PUT')
                 <div class="fields">

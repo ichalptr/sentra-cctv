@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Support\CameraAccess;
+use App\Support\NvrRegistry;
 use App\Support\SecurityAudit;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -15,11 +16,22 @@ use Illuminate\Validation\ValidationException;
 
 class UserAccessController extends Controller
 {
-    public function index(): View
+    public function index(Request $request, NvrRegistry $registry): View
     {
+        if ($request->has('account')) {
+            $id = $request->query('account');
+            abort_unless(is_string($id) && ($id === 'new' || ctype_digit($id)), 404);
+
+            return view('users', [
+                'editing' => true,
+                'account' => $id === 'new' ? null : User::findOrFail($id),
+                'groups' => collect($registry->channels())->groupBy('nvr'),
+            ]);
+        }
+
         return view('users', [
             'users' => User::orderBy('name')->get(),
-            'cameraOptions' => CameraAccess::catalog(),
+            'editing' => false,
             'auditLogs' => DB::table('security_audit_logs')->leftJoin('users', 'users.id', '=', 'security_audit_logs.user_id')
                 ->select('security_audit_logs.*', 'users.name as actor')->orderByDesc('security_audit_logs.id')->limit(50)->get(),
         ]);

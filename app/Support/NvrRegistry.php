@@ -10,7 +10,9 @@ use Illuminate\Support\Str;
 
 class NvrRegistry
 {
-    public const HOSTS = ['244', '251', '254', '150', '245', '200'];
+    public const HOSTS = ['244', '251', '254', '150', '245', '200', '246', '249', '250'];
+
+    private const CUSTOM_HTTP_PORTS = ['246' => 8022, '249' => 8017, '250' => 8001];
 
     // Verified against each recorder's clock and recording index on the office LAN.
     // These recorders label local wall time with Z in both ISAPI searches and RTSP playback.
@@ -29,8 +31,12 @@ class NvrRegistry
             $saved = json_decode($settings[$id] ?? '{}', true);
             $rows[$id] = array_replace([
                 'id' => $id, 'host' => '10.10.20.'.$suffix, 'name' => 'NVR '.$suffix,
-                'model' => $suffix === '150' ? 'DS-7732NXI-K4' : 'DS-7616NI-Q2',
-                'http_port' => 80, 'rtsp_port' => 554, 'username' => '', 'secret' => '',
+                'model' => match ($suffix) {
+                    '150' => 'DS-7732NXI-K4',
+                    '246', '249', '250' => 'DS-7716NI-E4',
+                    default => 'DS-7616NI-Q2',
+                },
+                'http_port' => self::CUSTOM_HTTP_PORTS[$suffix] ?? 80, 'rtsp_port' => 554, 'username' => '', 'secret' => '',
                 'channels' => [1], 'enabled' => false, 'configured' => false,
             ], $saved);
         }

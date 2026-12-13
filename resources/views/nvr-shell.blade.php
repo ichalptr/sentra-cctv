@@ -5,7 +5,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="theme-color" content="#171c21">
     <title>@yield('title') · Sentra</title>
-    <link rel="stylesheet" href="{{ asset('assets/nvrs.css') }}?v=20261212-console">
+    <link rel="stylesheet" href="{{ asset('assets/nvrs.css') }}?v=20261213-filter">
     <link rel="stylesheet" href="{{ asset('assets/sentra-brand.css') }}?v=20261212-console">
 </head>
 <body class="station @yield('station-class')">

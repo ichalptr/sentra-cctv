@@ -228,7 +228,7 @@ test('unsupported HD uses H.264 only for the selected camera and ignores the pre
     assert.ok(f.sessions.slice(1, 4).every(stream => !stream.destroyed));
     hd.video.currentTime = 1;
     hd.video.emit('timeupdate');
-    assert.match(tile.querySelector('.stream-state').textContent, /H.264/);
+    assert.equal(tile.querySelector('.video-notice').hidden, true);
     button.click();
     hd.fail(502);
     assert.equal(f.sessions.at(-1).url, '/sub/1');
@@ -376,6 +376,10 @@ test('area search crosses NVR pages, matches multiple words, and preserves match
     assert.deepEqual(visible(), ['D1', 'D10']);
     assert.equal(first.destroyed, false);
     assert.equal(f.groups[0].getAttribute('aria-pressed'), 'true');
+    search.value = 'kals d1';
+    search.emit('input');
+    f.advance(260);
+    assert.deepEqual(visible(), ['D1']);
     search.value = 'pintu kals';
     search.emit('input');
     f.advance(260);
@@ -394,18 +398,23 @@ test('area search crosses NVR pages, matches multiple words, and preserves match
     assert.equal(f.elements.get('page-status').textContent, 'Halaman 1 dari 2');
 });
 
-test('5+1 works on search results and falls back when HD fails', () => {
+test('filtering many areas keeps the grid running until a group is selected', () => {
     const f = playerFixture(false, 13);
+    const filter = f.elements.get('nvr-filter');
+    filter.showModal = () => { filter.open = true; };
+    filter.close = () => { filter.open = false; };
+    f.groups[3].textContent = 'Resto Kals';
+    f.elements.get('open-filter').click();
+    const query = f.elements.get('filter-query');
+    query.value = 'KaLs';
+    query.emit('input');
+    assert.equal(f.groups[1].hidden, true);
+    assert.equal(f.groups[3].hidden, false);
+    assert.equal(f.sessions.length, 9);
     f.groups[3].click();
-    f.elements.get('focus-layout').click();
-    const primary = f.elements.get('nvr-grid').children.find(tile => !tile.hidden && tile.classList.contains('focus-primary'));
-    assert.equal(primary.getAttribute('aria-label'), 'D1');
-    const hd = f.sessions.find(session => session.url === '/main/1');
-    assert.ok(hd);
-    hd.fail(502);
-    assert.equal(f.sessions.at(-1).url, '/sub/1');
+    assert.equal(filter.open, false);
+    assert.equal(f.elements.get('filter-title').textContent, 'Resto Kals');
+    assert.ok(f.sessions.every(s => s.url.startsWith('/sub/')));
     f.groups[0].click();
-    assert.equal(f.elements.get('page-status').textContent, 'Halaman 1 dari 3');
-    f.elements.get('focus-layout').click();
     assert.equal(f.elements.get('page-status').textContent, 'Halaman 1 dari 2');
 });
