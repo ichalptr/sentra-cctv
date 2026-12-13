@@ -8,6 +8,8 @@ use RuntimeException;
 
 class NvrRecordedFiles
 {
+    public const RETRYABLE_EXPORT_STATUSES = [400, 405, 500];
+
     private const MAX_BYTES = 1073741824;
 
     /** Temp handles keep the files alive until FFmpeg exits. */
@@ -30,7 +32,7 @@ class NvrRecordedFiles
                 ->withoutRedirecting()->connectTimeout(4)->timeout(180)
                 ->withOptions(['proxy' => '', 'progress' => static fn ($total, $received) => max($total, $received) > $remaining]);
             $response = (clone $client)->sink($sink)->withBody($xml, 'application/xml')->post($url);
-            if (in_array($response->status(), [400, 405], true)) {
+            if (in_array($response->status(), self::RETRYABLE_EXPORT_STATUSES, true)) {
                 $sink = tmpfile();
                 if (! $sink) {
                     throw new RuntimeException('Penyimpanan sementara tidak tersedia.');
@@ -50,7 +52,7 @@ class NvrRecordedFiles
                 throw new RuntimeException('File asli dari NVR tidak dapat dibaca sebagai video.');
             }
             $path = stream_get_meta_data($sink)['uri'];
-            $list .= "file 'file:".str_replace(["\\", "'"], ['/', "'\\''"], $path)."'\nduration ".($file['end'] - $file['start'])."\n";
+            $list .= "file 'file:".str_replace(['\\', "'"], ['/', "'\\''"], $path)."'\nduration ".($file['end'] - $file['start'])."\n";
         }
         $input = ['-protocol_whitelist', 'file', '-format_whitelist', 'concat,mov,mpeg,mpegts'];
         if (count($files) > 1) {

@@ -23,11 +23,11 @@ class NvrRegistry
         'nvr-249' => [1, 2],
     ];
 
-    // Verified against each recorder's clock and recording index on the office LAN.
-    // These recorders label local wall time with Z in both ISAPI searches and RTSP playback.
+    // These recorders use the local wall clock even with the Z suffix. On .249 D15
+    // requesting 20:59 WIB as 13:59Z returned the 13:59 camera overlay.
     public static function recordingTimezone(string $id): string
     {
-        return in_array($id, ['nvr-244', 'nvr-251', 'nvr-150', 'nvr-200'], true) ? 'Asia/Jakarta' : 'UTC';
+        return in_array($id, ['nvr-244', 'nvr-251', 'nvr-150', 'nvr-200', 'nvr-249'], true) ? 'Asia/Jakarta' : 'UTC';
     }
 
     public function all(): array

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Support\NvrClipEncoder;
+use App\Support\NvrRecordedFiles;
 use App\Support\NvrRecordingIndex;
 use App\Support\NvrRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -74,9 +75,9 @@ class NvrIntegrationTest extends TestCase
         $this->get('/settings')->assertOk()->assertSee('Pilih semua kamera')->assertSee('Reset konfigurasi');
     }
 
-    private function fakeIndex(string $wireStart = '2026-11-06T17:23:47Z'): void
+    private function fakeIndex(string $wireStart = '2026-11-06T17:23:47Z', int $channel = 1): void
     {
-        $item = '<matchList><searchMatchItem><trackID>101</trackID><timeSpan><startTime>'.$wireStart.'</startTime></timeSpan></searchMatchItem></matchList>';
+        $item = '<matchList><searchMatchItem><trackID>'.$channel.'01</trackID><timeSpan><startTime>'.$wireStart.'</startTime></timeSpan></searchMatchItem></matchList>';
         Http::preventStrayRequests();
         Http::fake(['*/ISAPI/ContentMgmt/search' => Http::sequence()
             ->push('', 401, ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'])
@@ -256,6 +257,55 @@ class NvrIntegrationTest extends TestCase
         $this->assertSame([], $index->filesForClip($device, 1, $start, $start + 300));
     }
 
+    public function test_d13_retries_the_same_indexed_file_after_http_500_and_never_retries_denied_access(): void
+    {
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-251', $this->configuration(['channels' => [13]]));
+        $device = $registry->find('nvr-251');
+        $start = strtotime('2026-12-13T15:56:59+07:00');
+        $uri = 'rtsp://10.10.20.251:554/Streaming/tracks/1301/?starttime=20261213T155600Z&endtime=20261213T161000Z&name=clip13&size=50000';
+        $files = [['start' => $start - 59, 'end' => $start + 781, 'uri' => $uri, 'size' => 50000]];
+        $bytes = "\x00\x00\x00\x18ftypisom".str_repeat('x', 1000);
+        $challenge = ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'];
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/ISAPI/ContentMgmt/download' => Http::sequence()->push('', 401, $challenge)->push('Error', 500)
+                ->push('', 401, $challenge)->push('Forbidden', 403),
+            '*/ISAPI/ContentMgmt/download?*' => Http::sequence()->push('', 401, $challenge)->push($bytes),
+        ]);
+        $reader = app(NvrRecordedFiles::class);
+        [$input, $handles] = $reader->input($device, $files, $start);
+        $this->assertSame('59', $input[array_search('-ss', $input, true) + 1]);
+        $this->assertSame($bytes, stream_get_contents($handles[0], -1, 0));
+        Http::assertSent(fn ($request) => $request->method() === 'GET' && $request['playbackURI'] === $uri);
+        $this->expectExceptionMessage('Ekspor file asli ditolak (HTTP 403).');
+        $reader->input($device, $files, $start);
+    }
+
+    public function test_d13_download_can_recover_through_encoder_after_both_export_methods_return_500(): void
+    {
+        $this->travelTo(new \DateTimeImmutable('2026-12-14T02:11:00+07:00'));
+        app(NvrRegistry::class)->save('nvr-251', $this->configuration(['channels' => [13]]));
+        $start = strtotime('2026-12-13T15:56:59+07:00');
+        $user = $this->admin();
+        $url = URL::temporarySignedRoute('nvr.download', now()->addHour(), [
+            'camera' => 'nvr-251-d13', 'start' => $start, 'end' => $start + 300, 'owner' => $user->id,
+        ]);
+        $challenge = ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'];
+        Http::preventStrayRequests();
+        Http::fake(['*/ISAPI/ContentMgmt/download*' => Http::sequence()->push('', 401, $challenge)
+            ->push('Error', 500)->push('', 401, $challenge)->push('Error', 500)]);
+        $bytes = "\x00\x00\x00\x18ftypisom".str_repeat('x', 1000);
+        $encoder = $this->mock(NvrClipEncoder::class);
+        $encoder->shouldReceive('binary')->andReturn('fixture');
+        $encoder->shouldReceive('encode')->once()
+            ->withArgs(fn ($device, $channel, $from, $to) => $device['id'] === 'nvr-251' && $channel === 13 && $from === $start && $to === $start + 300)
+            ->andReturnUsing(static function () use ($bytes): \Generator {
+                yield $bytes;
+            });
+        $this->actingAs($user)->getJson($url)->assertOk()->assertDownload('nvr-251-d13_20261213_155659_160159_WIB.mp4')->assertStreamedContent($bytes);
+    }
+
     public function test_d12_uses_authorized_rtsp_clip_after_export_rejection(): void
     {
         app(NvrRegistry::class)->save('nvr-244', $this->configuration(['channels' => [12]]));
@@ -390,6 +440,40 @@ class NvrIntegrationTest extends TestCase
                 'until' => $stamp('14:00:00'),
             ]);
         Http::assertSent(fn ($request) => str_contains($request->body(), '<searchResultPostion>2</searchResultPostion>'));
+    }
+
+    public function test_249_d15_keeps_wib_in_the_index_gateway_and_download_and_reports_capacity_errors(): void
+    {
+        $this->travelTo(new \DateTimeImmutable('2026-12-14T03:25:00+07:00'));
+        app(NvrRegistry::class)->save('nvr-249', $this->configuration(['channels' => [15], 'http_port' => 8017, 'rtsp_port' => 8018]));
+        $this->fakeIndex('2026-11-19T09:35:48Z', 15);
+        $start = strtotime('2026-12-01T20:59:34+07:00');
+        $encoder = $this->mock(NvrClipEncoder::class);
+        $encoder->shouldReceive('binary')->andReturn('fixture');
+        $user = $this->admin();
+        $clip = $this->actingAs($user)->getJson('/nvr/playback?camera=nvr-249-d15&start=2026-12-01T20:59:34')
+            ->assertOk()->assertJsonPath('start', $start)->json();
+        Http::assertSent(fn ($request) => str_contains($request->body(), '<endTime>2026-12-14T03:25:00Z</endTime>'));
+        $challenge = ['WWW-Authenticate' => 'Digest realm="test", nonce="fixture", qop="auth"'];
+        Http::fake([
+            '127.0.0.1:8898/*' => Http::response("#EXTM3U\nsegment.mp4"),
+            '*/ISAPI/ContentMgmt/download' => Http::sequence()->push('', 401, $challenge)->push("\x00\x00\x00\x18ftypisom"),
+        ]);
+        $this->get($clip['url'])->assertOk();
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/rec-nvr-249-d15-20261201T205934Z-20261201T210434Z-'));
+        $url = URL::temporarySignedRoute('nvr.download', now()->addHour(), [
+            'camera' => 'nvr-249-d15', 'start' => $start, 'end' => $start + 300, 'owner' => $user->id,
+        ]);
+        $this->get($url)->assertOk()->assertDownload('nvr-249-d15_20261201_205934_210434_WIB.mp4');
+        Http::assertSent(fn ($request) => str_contains($request->body(), ':8018/Streaming/tracks/1501/?starttime=20261201T205934Z&amp;endtime=20261201T210434Z'));
+        $encoder->shouldReceive('encode')->once()->andThrow(new HttpException(503, 'RTSP DESCRIBE 453', null, ['Retry-After' => '22']));
+        $this->getJson($clip['compatibleUrl'])->assertStatus(503);
+        $this->getJson($clip['compatibleUrl'].'?status=1')->assertOk()->assertJsonPath('retryAfter', 22);
+        $encoder->shouldReceive('encode')->once()->andReturnUsing(static function (): \Generator {
+            yield 'video';
+        });
+        $this->get($clip['compatibleUrl'])->assertOk()->assertStreamedContent('video');
+        $this->getJson($clip['compatibleUrl'].'?status=1')->assertOk()->assertJsonPath('message', null)->assertJsonMissingPath('retryAfter');
     }
 
     public static function localRecordingClocks(): array

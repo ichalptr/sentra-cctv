@@ -100,3 +100,35 @@ test('a codec rejection switches the current clip to H.264 once; seeking keeps c
     assert.deepEqual(statusRequests, ['/clip2.mp4?status=1']);
     assert.equal(getElementById('recording-status').textContent, 'NVR menolak RTSP PLAY (457).');
 });
+
+test('RTSP 453 retries once after release and changing position cancels the pending replay', async () => {
+    const nodes = new Map();
+    const getElementById = id => {
+        if (!nodes.has(id)) nodes.set(id, { dataset: {}, canPlayType: () => '', addEventListener() {}, load() {}, pause() {}, removeAttribute() {}, play: async () => {} });
+        return nodes.get(id);
+    };
+    let timer;
+    const env = {
+        document: { getElementById }, window: { location: { href: 'http://sentra.test/nvr/playback' } }, AbortController, URL,
+        fetch: async () => Response.json({ message: 'RTSP DESCRIBE 453', retryAfter: 22 }),
+        setTimeout: (callback, delay) => { assert.equal(delay, 22000); timer = callback; return callback; },
+        clearTimeout: id => { if (timer === id) timer = null; },
+    };
+    runInNewContext(source.slice(0, source.indexOf("video.addEventListener('playing'")), env);
+    const clip = { start: 0, end: 300, compatibleUrl: '/video.mp4' };
+    await env.loadAt(0, clip);
+    await runInNewContext('compatibleFailure(activeClip)', env);
+    assert.match(getElementById('recording-status').textContent, /22 detik/);
+    const firstRetry = timer;
+    await env.loadAt(300, { start: 300, end: 600, compatibleUrl: '/new.mp4' });
+    assert.equal(timer, null);
+    firstRetry();
+    assert.equal(getElementById('recording-player').src, '/new.mp4');
+    await runInNewContext('compatibleFailure(activeClip)', env);
+    timer();
+    assert.equal(timer, null);
+    assert.equal(runInNewContext('activeClip.start', env), 300);
+    await runInNewContext('compatibleFailure(activeClip)', env);
+    assert.equal(timer, null);
+    assert.equal(getElementById('recording-status').textContent, 'RTSP DESCRIBE 453');
+});

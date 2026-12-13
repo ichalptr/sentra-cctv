@@ -230,13 +230,19 @@ class NvrController extends Controller
         if ($file === 'compatible.mp4') {
             $errorKey = 'recording:error:'.$request->user()->id.':'.$session;
             if ($request->boolean('status')) {
-                return response()->json(['message' => Cache::get($errorKey)])->header('Cache-Control', 'private, no-store');
+                $failure = Cache::get($errorKey);
+
+                return response()->json(is_array($failure) ? $failure : ['message' => $failure])->header('Cache-Control', 'private, no-store');
             }
+            Cache::forget($errorKey);
             try {
                 $chunks = app(NvrClipEncoder::class)->encode($row, $channel, $start, $end);
                 abort_unless($chunks->valid(), 502, 'NVR tidak mengirim video.');
             } catch (HttpExceptionInterface $error) {
-                Cache::put($errorKey, $error->getMessage(), now()->addMinutes(20));
+                Cache::put($errorKey, [
+                    'message' => $error->getMessage(),
+                    'retryAfter' => (int) ($error->getHeaders()['Retry-After'] ?? 0),
+                ], now()->addMinutes(20));
                 throw $error;
             }
 

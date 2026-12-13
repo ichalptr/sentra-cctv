@@ -100,14 +100,29 @@ function playCompatible(clip) {
 
 async function compatibleFailure(clip) {
     const action = generation;
+    let retryAfter = 0;
     let message = 'Pemutar berhenti sebelum klip H.264 selesai. Periksa waktu yang sama di Playback NVR.';
     try {
         const url = new URL(clip.compatibleUrl, window.location.href);
         url.searchParams.set('status', '1');
         const response = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } });
-        if (response.ok) message = (await response.json()).message || message;
+        if (response.ok) {
+            const detail = await response.json();
+            message = detail.message || message;
+            retryAfter = detail.retryAfter;
+        }
     } catch { /* Keep the local player message if the status request fails. */ }
-    if (activeClip === clip && generation === action) fail(message);
+    if (activeClip !== clip || generation !== action) return;
+    if (!clip.retriedBusy && firstFrame === null && retryAfter > 0 && retryAfter <= 60 && !dragging) {
+        stopMedia();
+        status.textContent = message + ' Mencoba lagi dalam ' + retryAfter + ' detik.';
+        const timer = setTimeout(() => {
+            if (generation === action && !dragging) void loadAt(clip.start, { ...clip, retriedBusy: true });
+        }, retryAfter * 1000);
+        request.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+        return;
+    }
+    fail(message);
 }
 
 function indexUrl() {
