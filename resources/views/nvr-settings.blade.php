@@ -63,7 +63,7 @@
                     <label>Nama / lokasi<input name="name" required maxlength="80" value="{{ $device['name'] }}"></label>
                     <label>Alamat NVR<input value="{{ $device['host'] }}" readonly></label>
                     <label>HTTP port<input name="http_port" type="number" min="1" max="65535" required value="{{ $device['http_port'] }}"></label>
-                    <label>RTSP port<input name="rtsp_port" type="number" min="1" max="65535" required value="{{ $device['rtsp_port'] }}"><small>{{ $device['configured'] || $device['id'] === 'nvr-244' ? 'Cocokkan dengan menu Port NVR.' : '554 adalah nilai awal; belum diuji.' }}</small></label>
+                    <label>RTSP port<input name="rtsp_port" type="number" min="1" max="65535" required value="{{ $device['rtsp_port'] }}"><small>{{ $device['id'] === 'nvr-246' ? 'Port RTSP tercatat 8023. Cocokkan dengan menu Port NVR.' : 'Cocokkan dengan RTSP Port pada perangkat.' }}</small></label>
                     <label>Username NVR<input name="username" required maxlength="80" value="{{ $device['username'] }}" autocomplete="off"></label>
                     <label>Password NVR<input name="password" type="password" maxlength="128" autocomplete="new-password" placeholder="{{ $device['has_password'] ? 'Tersimpan; kosongkan untuk mempertahankan' : 'Isi langsung di PC ini' }}"></label>
                 </div>

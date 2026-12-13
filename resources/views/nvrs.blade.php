@@ -66,5 +66,5 @@ window.SENTRA_NVR_CHANNELS = {{ Illuminate\Support\Js::from($channels) }};
 window.SENTRA_PLAYBACK_URL = {{ Illuminate\Support\Js::from(auth()->user()->canViewRecordings() ? route('nvr.playback') : null) }};
 </script>
 <script src="{{ asset('assets/hls.min.js') }}"></script>
-<script type="module" src="{{ asset('assets/nvrs.js') }}?v=20261213-filter"></script>
+<script type="module" src="{{ asset('assets/nvrs.js') }}?v=20261214-gateway"></script>
 @endsection

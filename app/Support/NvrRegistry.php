@@ -6,6 +6,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class NvrRegistry
@@ -13,6 +14,8 @@ class NvrRegistry
     public const HOSTS = ['244', '251', '254', '150', '245', '200', '246', '249', '250'];
 
     private const CUSTOM_HTTP_PORTS = ['246' => 8022, '249' => 8017, '250' => 8001];
+
+    private const CUSTOM_RTSP_PORTS = ['246' => 8023];
 
     // Verified against each recorder's clock and recording index on the office LAN.
     // These recorders label local wall time with Z in both ISAPI searches and RTSP playback.
@@ -36,7 +39,7 @@ class NvrRegistry
                     '246', '249', '250' => 'DS-7716NI-E4',
                     default => 'DS-7616NI-Q2',
                 },
-                'http_port' => self::CUSTOM_HTTP_PORTS[$suffix] ?? 80, 'rtsp_port' => 554, 'username' => '', 'secret' => '',
+                'http_port' => self::CUSTOM_HTTP_PORTS[$suffix] ?? 80, 'rtsp_port' => self::CUSTOM_RTSP_PORTS[$suffix] ?? 554, 'username' => '', 'secret' => '',
                 'channels' => [1], 'enabled' => false, 'configured' => false,
             ], $saved);
         }
@@ -173,6 +176,15 @@ class NvrRegistry
         }
 
         return Crypt::decryptString($value);
+    }
+
+    public function gatewayMissingLivePath(string $path): bool
+    {
+        // RunNvrGateway writes JSON. An unreadable or partial file cannot prove a stale gateway.
+        $configuration = Storage::disk('local')->get('nvr-gateway/mediamtx.yml');
+        $paths = json_decode($configuration ?? '', true)['paths'] ?? null;
+
+        return is_array($paths) && ! isset($paths[$path]);
     }
 
     public function gatewayConfiguration(): string

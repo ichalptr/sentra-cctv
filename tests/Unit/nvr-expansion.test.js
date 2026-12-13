@@ -323,13 +323,47 @@ test('a pending retry waits for visibility and is cancelled on navigation', () =
     assert.equal(f.sessions.length, 5);
 });
 
+test('slow manifests leave room for video and a failed startup releases the next camera', () => {
+    const f = playerFixture(false, 9);
+    const tiles = f.elements.get('nvr-grid').children;
+    assert.equal(tiles.length, 9);
+    assert.equal(f.sessions.length, 4);
+    f.sessions[0].fail(409);
+    assert.match(tiles[0].querySelector('.video-notice').querySelector('p').textContent, /jalankan ulang gateway/);
+    assert.equal(f.sessions[4].url, '/sub/5');
+    f.sessions[1].fail(502);
+    assert.match(tiles[1].querySelector('.video-notice').querySelector('p').textContent, /substream/);
+    assert.equal(f.sessions[5].url, '/sub/6');
+    f.sessions[2].handlers.get('manifest')();
+    assert.equal(f.sessions[6].url, '/sub/7');
+    f.visibility(true);
+    f.sessions[3].handlers.get('manifest')();
+    assert.equal(f.sessions.length, 7);
+    f.visibility(false);
+    assert.equal(f.sessions[7].url, '/sub/8');
+    f.windowListeners.get('pagehide')();
+    f.advance(60000);
+    assert.equal(f.sessions.length, 8);
+});
+
+test('switching pages while connecting cancels startup of queued cameras', () => {
+    const f = playerFixture(false, 12);
+    f.elements.get('next').click();
+    assert.deepEqual(f.sessions.slice(4).map(s => s.url), ['/sub/10', '/sub/11', '/sub/12']);
+    f.sessions[0].handlers.get('manifest')();
+    f.sessions[4].handlers.get('manifest')();
+    assert.equal(f.sessions.length, 7);
+});
+
 test('the 3x3 wall reuses the previous page and downloads at most nine cameras', () => {
     const f = playerFixture(false, 19);
     const grid = f.elements.get('nvr-grid');
     const visible = () => grid.children.filter(tile => !tile.hidden);
     const active = () => f.sessions.filter(p => p.loading && !p.destroyed);
+    for (const session of f.sessions) session.handlers.get('manifest')();
     const original = [...visible()];
     f.elements.get('next').click();
+    for (let i = 9; i < f.sessions.length; i++) f.sessions[i].handlers.get('manifest')();
     assert.equal(active().length, 9);
     assert.equal(f.sessions.length, 18);
     assert.equal(active()[0].url, '/sub/10');
@@ -410,7 +444,7 @@ test('filtering many areas keeps the grid running until a group is selected', ()
     query.emit('input');
     assert.equal(f.groups[1].hidden, true);
     assert.equal(f.groups[3].hidden, false);
-    assert.equal(f.sessions.length, 9);
+    assert.equal(f.sessions.length, 4);
     f.groups[3].click();
     assert.equal(filter.open, false);
     assert.equal(f.elements.get('filter-title').textContent, 'Resto Kals');

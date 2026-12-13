@@ -19,6 +19,19 @@ const keywords = new Map(channels.map(c => [c.id, normalize([c.area, c.alias, c.
 let searchTimer;
 let dirty = false;
 
+// Reserve capacity for segment requests while slow cameras start on the same origin.
+const pendingStarts = new Set();
+const opening = new Set();
+function startWaitingCameras() {
+    if (document.hidden) return;
+    for (const connect of pendingStarts) {
+        if (opening.size >= 4) break;
+        pendingStarts.delete(connect);
+        opening.add(connect);
+        connect();
+    }
+}
+
 function player(channel) {
     const tile = document.createElement('article');
     tile.className = 'tile';
@@ -53,6 +66,8 @@ function player(channel) {
         notice.querySelector('button').hidden = kind !== 'error';
     }
     function stop() {
+        pendingStarts.delete(connect);
+        opening.delete(connect);
         generation++;
         stopped = true;
         waitingForPlaylist = false;
@@ -69,6 +84,7 @@ function player(channel) {
     function fail(text, retry = true) {
         stop();
         inform(text, 'error');
+        startWaitingCameras();
         if (!retry) return;
         retryPending = true;
         const delay = Math.min(30000, 2000 * 2 ** Math.min(retryCount++, 4));
@@ -83,15 +99,20 @@ function player(channel) {
         clearTimeout(timeout);
         if (document.hidden) return;
         if (retryPending) { start(); return; }
-        if (stopped) return;
+        if (stopped || pendingStarts.has(connect)) return;
         lastAdvance = Date.now();
         if (video.currentTime <= 0) armStartupTimeout();
     }
     function start(useCompatible = false) {
         stop(); stopped = false; lastTime = 0; lastAdvance = Date.now();
-        const active = generation;
         compatible = main && useCompatible && Boolean(channel.compatibleUrl);
         inform();
+        if (!main && window.Hls?.isSupported()) pendingStarts.add(connect);
+        else connect();
+        startWaitingCameras();
+    }
+    function connect() {
+        const active = generation;
         armStartupTimeout();
         const url = main ? channel.mainUrl : channel.url;
         if (compatible) {
@@ -99,14 +120,22 @@ function player(channel) {
             play();
         } else if (window.Hls?.isSupported()) {
             hls = new window.Hls({ maxBufferLength: 8, backBufferLength: 0, liveSyncDurationCount: 2, manifestLoadingTimeOut: 30000, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 1, fragLoadingMaxRetry: 1 });
-            hls.on(window.Hls.Events.MANIFEST_PARSED, () => { if (generation === active) play(); });
+            hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+                if (generation !== active) return;
+                opening.delete(connect);
+                play();
+                startWaitingCameras();
+            });
             hls.on(window.Hls.Events.ERROR, (_, data) => {
                 if (generation !== active || !data.fatal || stopped || suspended) return;
                 const status = data.response?.code;
                 if (status === 401) { fail('Sesi berakhir. Masuk kembali ke Sentra.', false); return; }
                 if (status === 403) { fail('Anda tidak memiliki akses ke kamera ini.', false); return; }
+                if (status === 409) { fail('Channel belum dimuat gateway. Jika berulang, jalankan ulang gateway Sentra.'); return; }
+                if (status === 502) { fail('Gateway gagal mengambil video. Periksa ' + (main ? 'main stream' : 'substream') + ' channel ini di NVR.'); return; }
                 if (status === 503) { fail('Gateway video kantor belum tersedia. Mencoba kembali…'); return; }
                 if (main && channel.compatibleUrl && (!status || status < 400)) { start(true); return; }
+                if (data.details === 'manifestIncompatibleCodecsError') { fail('Codec substream tidak didukung. Periksa opsi H.264 di NVR.', false); return; }
                 fail(main ? 'Main stream belum tersedia. Periksa sumber video di gateway.' : 'Gagal memutar video. Periksa gateway dan konfigurasi NVR.');
             });
             hls.on(window.Hls.Events.LEVEL_UPDATED, () => {
@@ -168,7 +197,7 @@ function player(channel) {
     });
     if (!document.hidden) start();
     function park() {
-        if (!hls?.levels?.length || stopped || main) return false;
+        if (opening.has(connect) || !hls?.levels?.length || stopped || main) return false;
         suspended = true;
         clearTimeout(timeout);
         hls.stopLoad();
@@ -239,6 +268,7 @@ function render() {
     });
     // The wall sizes itself to the cameras on this page: one, two, four, six or nine tiles.
     grid.dataset.count = String(players.length);
+    startWaitingCameras();
 }
 function selectGroup(group) {
     selectedNvr = group;
@@ -303,6 +333,7 @@ document.addEventListener('visibilitychange', () => {
     // Switching apps keeps media sessions, layout and the selected quality intact.
     if (!document.hidden && (dirty || players.length === 0)) render();
     else players.forEach(p => p.visibilityChanged());
+    startWaitingCameras();
 });
 const wallButton = document.getElementById('wall-mode');
 function setWallMode(on) {

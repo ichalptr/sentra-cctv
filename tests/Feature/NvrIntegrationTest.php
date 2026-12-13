@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -498,7 +499,7 @@ class NvrIntegrationTest extends TestCase
     {
         $registry = app(NvrRegistry::class);
         $this->actingAs($this->admin())->get('/settings')->assertOk()
-            ->assertSee('10.10.20.246:8022')->assertSee('10.10.20.249:8017')->assertSee('10.10.20.250:8001');
+            ->assertSee('10.10.20.246:8022 · RTSP 8023')->assertSee('10.10.20.249:8017')->assertSee('10.10.20.250:8001');
         $this->assertSame([], $registry->channels());
         $this->put('/nvr/nvr-246', $this->configuration(['http_port' => 8022, 'rtsp_port' => 8554]))->assertRedirect('/settings');
         $this->assertStringContainsString('10.10.20.246:8554/Streaming/Channels/102', $registry->gatewayConfiguration());
@@ -510,6 +511,7 @@ class NvrIntegrationTest extends TestCase
         Http::assertSent(fn ($request) => $request->url() === 'http://10.10.20.246:8022/ISAPI/ContentMgmt/search');
         $this->delete('/nvr/nvr-246')->assertRedirect('/settings');
         $this->assertSame(8022, $registry->find('nvr-246')['http_port']);
+        $this->assertSame(8023, $registry->find('nvr-246')['rtsp_port']);
         $this->assertFalse($registry->find('nvr-246')['enabled']);
     }
 
@@ -618,6 +620,66 @@ class NvrIntegrationTest extends TestCase
         $registry->save('nvr-244', $this->configuration(['channels' => [2]]));
         $this->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertNotFound();
         Http::assertNothingSent();
+    }
+
+    public function test_live_check_reports_each_profile_without_disclosing_stream_urls(): void
+    {
+        Storage::fake('local');
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-246', $this->configuration(['channels' => [5, 6], 'rtsp_port' => 8023]));
+        $base = 'http://127.0.0.1:8898/nvr-246-d';
+        Http::preventStrayRequests();
+        Http::fake([
+            $base.'5-sub/index.m3u8' => Http::response('rtsp://private:password@device', 404),
+            $base.'5-main/index.m3u8' => Http::response("#EXTM3U\n#EXT-X-STREAM-INF:CODECS=\"hvc1.1.6.L93\"\nvideo.m3u8"),
+            $base.'5-main/video.m3u8' => Http::response("#EXTM3U\n#EXTINF:2,\nseg1.mp4\n#EXTINF:2,\nseg2.mp4\n"),
+            $base.'5-main/seg2.mp4' => Http::response('moof---mdat---'),
+            $base.'6-sub/index.m3u8' => Http::response("#EXTM3U\nhttp://other.example/playlist.m3u8"),
+            $base.'6-main/index.m3u8' => Http::response('secret', 302, ['Location' => 'http://other.example']),
+        ]);
+        $this->artisan('sentra:cek-live 246 5 6')
+            ->expectsOutputToContain('HTTP 404 dari gateway saat meminta indeks')
+            ->expectsOutputToContain('Segmen diterima · H.265')
+            ->expectsOutputToContain('Playlist belum memuat segmen yang didukung')
+            ->expectsOutputToContain('HTTP 302 dari gateway saat meminta indeks')
+            ->doesntExpectOutputToContain('rtsp://')
+            ->assertFailed();
+        Http::assertSentCount(6);
+    }
+
+    public function test_live_check_only_reads_enabled_channels_and_accepts_fmp4(): void
+    {
+        app(NvrRegistry::class)->save('nvr-246', $this->configuration(['channels' => [5]]));
+        Http::preventStrayRequests();
+        $this->artisan('sentra:cek-live 246 5 9')->assertExitCode(2);
+        Http::assertNothingSent();
+        Http::fake([
+            'http://127.0.0.1:8898/nvr-246-d5-*/index.m3u8' => Http::response("#EXTM3U\n#EXT-X-STREAM-INF:CODECS=\"avc1.64001f\"\nvideo.m3u8"),
+            'http://127.0.0.1:8898/nvr-246-d5-*/video.m3u8' => Http::response("#EXTM3U\n#EXTINF:2,\nstream.m4s"),
+            'http://127.0.0.1:8898/nvr-246-d5-*/stream.m4s' => Http::response('moof---mdat---'),
+        ]);
+        $this->artisan('sentra:cek-live 246 5')->expectsOutputToContain('Segmen diterima · H.264')->assertSuccessful();
+        Http::assertSentCount(6);
+    }
+
+    public function test_missing_gateway_path_is_distinguished_from_an_unavailable_camera(): void
+    {
+        $disk = Storage::fake('local');
+        $registry = app(NvrRegistry::class);
+        $registry->save('nvr-244', $this->configuration());
+        $config = 'nvr-gateway/mediamtx.yml';
+        $disk->put($config, $registry->gatewayConfiguration());
+        $registry->save('nvr-246', $this->configuration(['http_port' => 8022, 'rtsp_port' => 8023]));
+        $stream = '/nvr-stream/nvr-246/1/sub/index.m3u8';
+        Http::preventStrayRequests();
+        Http::fake(['http://127.0.0.1:8898/nvr-246-d1-sub/index.m3u8' => Http::response('private gateway error', 404)]);
+        $this->actingAs($this->admin())->get($stream)->assertStatus(409)->assertSee('belum terdaftar di gateway')
+            ->assertDontSee('rtsp://')->assertDontSee('private gateway error');
+
+        $disk->put($config, $registry->gatewayConfiguration());
+        $this->get($stream)->assertStatus(502);
+        $disk->delete($config);
+        $this->get($stream)->assertStatus(502);
     }
 
     public function test_gateway_failures_do_not_expose_upstream_credentials_or_redirects(): void
