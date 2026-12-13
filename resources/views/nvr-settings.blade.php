@@ -19,7 +19,9 @@
         <div class="camera-label-list">
             @foreach(range(1, $selected['id'] === 'nvr-150' ? 32 : 16) as $ch)
                 @php($label = old('label_device') === $selected['id'] ? old("labels.$ch", []) : ($selected['labels'][$ch] ?? []))
-                <div class="camera-label-row" data-label-channel="{{ $ch }}" data-preview-url="{{ $previewChannels->get($ch)['url'] ?? '' }}">
+                @php($preview = $previewChannels->get($ch))
+                <div class="camera-label-row" data-label-channel="{{ $ch }}" data-preview-url="{{ $preview[($preview['gridMain'] ?? false) ? 'mainUrl' : 'url'] ?? '' }}"
+                     data-alternate-url="{{ $preview[($preview['gridMain'] ?? false) ? 'url' : 'mainUrl'] ?? '' }}">
                     <button type="button" class="preview-channel" aria-label="Lihat {{ $selected['name'] }} D{{ $ch }}">D{{ $ch }}</button>
                     <input aria-label="Nama D{{ $ch }}" name="labels[{{ $ch }}][name]" maxlength="60" value="{{ $label['name'] ?? '' }}" placeholder="Contoh: Pintu masuk">
                     <input aria-label="Area D{{ $ch }}" name="labels[{{ $ch }}][area]" list="known-areas" maxlength="60" value="{{ $label['area'] ?? '' }}" placeholder="Contoh: Resto Kals">
@@ -89,5 +91,5 @@
 @endsection
 @section('scripts')
 @if($selected)<script src="{{ asset('assets/hls.min.js') }}" defer></script>@endif
-<script src="{{ asset('assets/nvr-settings.js') }}?v=20261212-preview" defer></script>
+<script src="{{ asset('assets/nvr-settings.js') }}?v=20261214-live-profile" defer></script>
 @endsection

@@ -108,7 +108,7 @@ test('returning to grid restores stream quality, but page teardown does not rest
     assert.equal(restored, 1);
 });
 
-function playerFixture(initiallyHidden = false, cameraCount = 4) {
+function playerFixture(initiallyHidden = false, cameraCount = 4, mainChannels = []) {
     const listeners = new Map();
     const windowListeners = new Map();
     const elements = new Map();
@@ -175,7 +175,7 @@ function playerFixture(initiallyHidden = false, cameraCount = 4) {
     const source = readFileSync(new URL('../../public/assets/nvrs.js', import.meta.url), 'utf8').replace(/^import[^\n]+\n/, '');
     runInNewContext(source, {
         document: doc,
-        window: { Hls, SENTRA_NVR_CHANNELS: Array.from({ length: cameraCount }, (_, i) => i + 1).map(id => ({ id, channel: id, area: id === 1 ? 'Resto Kals' : id === 10 ? 'RESTO KALS' : '', alias: id === 10 ? 'Pintu masuk' : '', nvr: id <= 9 ? 'nvr-244' : 'nvr-251', nvrName: id <= 9 ? '244' : '251', name: `D${id}`, url: `/sub/${id}`, compatibleUrl: `/compatible/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
+        window: { Hls, SENTRA_NVR_CHANNELS: Array.from({ length: cameraCount }, (_, i) => i + 1).map(id => ({ id, channel: id, gridMain: mainChannels.includes(id), area: id === 1 ? 'Resto Kals' : id === 10 ? 'RESTO KALS' : '', alias: id === 10 ? 'Pintu masuk' : '', nvr: id <= 9 ? 'nvr-244' : 'nvr-251', nvrName: id <= 9 ? '244' : '251', name: `D${id}`, url: `/sub/${id}`, compatibleUrl: `/compatible/${id}`, mainUrl: `/main/${id}` })), addEventListener: (name, fn) => windowListeners.set(name, fn) },
         createCameraExpansion: () => createCameraExpansion(doc),
         Date: class extends Date { static now() { return now; } },
         setTimeout(fn, delay) { const id = ++timerId; timeouts.set(id, { fn, at: now + delay }); return id; },
@@ -321,6 +321,43 @@ test('a pending retry waits for visibility and is cancelled on navigation', () =
     f.windowListeners.get('pagehide')();
     f.advance(8000);
     assert.equal(f.sessions.length, 5);
+});
+
+test('main-first grid cameras keep their stream across enlargement and page reuse', () => {
+    const f = playerFixture(false, 10, [1, 2, 3, 4, 5]);
+    assert.equal(f.sessions.length, 4);
+    for (const session of f.sessions) session.handlers.get('manifest')();
+    assert.equal(f.sessions[4].url, '/main/5');
+    assert.equal(f.sessions[5].url, '/sub/6');
+    const tile = f.elements.get('nvr-grid').children[4];
+    tile.querySelector('.expand-camera').click();
+    assert.equal(tile.querySelector('.stream-quality').hidden, true);
+    f.listeners.get('keydown')({ key: 'Escape', preventDefault() {} });
+    assert.equal(f.sessions.length, 9);
+    f.elements.get('next').click();
+    assert.equal(f.sessions[4].loading, false);
+    f.elements.get('previous').click();
+    assert.equal(f.sessions[4].loading, true);
+    assert.equal(f.sessions[4].destroyed, false);
+});
+
+test('missing live profile tries the other stream once without bypassing the queue or starting FFmpeg', () => {
+    const f = playerFixture(false, 5, [2]);
+    f.sessions[0].fail(424);
+    assert.equal(f.sessions[4].url, '/sub/5');
+    f.sessions[1].fail(424);
+    assert.equal(f.sessions[5].url, '/main/1');
+    f.sessions[0].fail(424);
+    assert.equal(f.sessions.length, 6);
+    f.sessions[5].fail(424);
+    assert.equal(f.sessions[6].url, '/sub/2');
+    assert.equal(f.sessions.length, 7);
+    const first = f.elements.get('nvr-grid').children[0];
+    assert.match(first.querySelector('.video-notice').querySelector('p').textContent, /Kedua profil/);
+    f.advance(1999);
+    assert.equal(f.sessions.length, 7);
+    f.sessions[6].fail(403);
+    assert.equal(f.sessions.length, 7);
 });
 
 test('slow manifests leave room for video and a failed startup releases the next camera', () => {

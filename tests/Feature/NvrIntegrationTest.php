@@ -499,7 +499,7 @@ class NvrIntegrationTest extends TestCase
     {
         $registry = app(NvrRegistry::class);
         $this->actingAs($this->admin())->get('/settings')->assertOk()
-            ->assertSee('10.10.20.246:8022 · RTSP 8023')->assertSee('10.10.20.249:8017')->assertSee('10.10.20.250:8001');
+            ->assertSee('10.10.20.246:8022 · RTSP 8023')->assertSee('10.10.20.249:8017 · RTSP 8018')->assertSee('10.10.20.250:8001');
         $this->assertSame([], $registry->channels());
         $this->put('/nvr/nvr-246', $this->configuration(['http_port' => 8022, 'rtsp_port' => 8554]))->assertRedirect('/settings');
         $this->assertStringContainsString('10.10.20.246:8554/Streaming/Channels/102', $registry->gatewayConfiguration());
@@ -620,6 +620,37 @@ class NvrIntegrationTest extends TestCase
         $registry->save('nvr-244', $this->configuration(['channels' => [2]]));
         $this->get('/nvr-stream/nvr-244/1/sub/index.m3u8')->assertNotFound();
         Http::assertNothingSent();
+    }
+
+    public function test_only_verified_cameras_prefer_main_in_live_view_and_label_preview(): void
+    {
+        $registry = app(NvrRegistry::class);
+        foreach (['nvr-246', 'nvr-249', 'nvr-244'] as $device) {
+            $registry->save($device, $this->configuration(['channels' => range(1, 16)]));
+        }
+        $this->actingAs($this->admin())->get('/nvr')->assertOk()
+            ->assertViewHas('channels', fn ($channels) => collect($channels)->where('gridMain', true)->pluck('id')->all() === [
+                'nvr-246-d5', 'nvr-246-d6', 'nvr-246-d7', 'nvr-246-d11', 'nvr-246-d12', 'nvr-246-d14', 'nvr-249-d1', 'nvr-249-d2',
+            ]);
+        $this->get('/settings/cameras?nvr=nvr-246')->assertOk()
+            ->assertSee('data-preview-url="'.url('/nvr-stream/nvr-246/5/main/index.m3u8').'"', false)
+            ->assertSee('data-alternate-url="'.url('/nvr-stream/nvr-246/5/sub/index.m3u8').'"', false)
+            ->assertSee('data-preview-url="'.url('/nvr-stream/nvr-246/1/sub/index.m3u8').'"', false);
+    }
+
+    public function test_only_live_index_failure_signals_a_profile_switch_for_authorized_cameras(): void
+    {
+        app(NvrRegistry::class)->save('nvr-249', $this->configuration(['channels' => [3, 4]]));
+        Http::preventStrayRequests();
+        Http::fake(['http://127.0.0.1:8898/nvr-249-d3-*' => Http::response('private RTSP error', 500)]);
+        $user = User::factory()->create(['role' => 'manager', 'camera_permissions' => ['nvr-249-d3'], 'is_active' => true]);
+        $this->actingAs($user)->get('/nvr-stream/nvr-249/4/main/index.m3u8')->assertForbidden();
+        Http::assertNothingSent();
+        foreach (['main', 'sub'] as $profile) {
+            $this->get('/nvr-stream/nvr-249/3/'.$profile.'/index.m3u8')->assertStatus(424)->assertDontSee('private RTSP error');
+        }
+        $this->get('/nvr-stream/nvr-249/3/sub/segment.mp4')->assertStatus(502);
+        Http::assertSentCount(3);
     }
 
     public function test_live_check_reports_each_profile_without_disclosing_stream_urls(): void

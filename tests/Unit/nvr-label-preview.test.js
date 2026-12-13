@@ -54,7 +54,16 @@ test('changing label rows replaces the player and ignores late events from the o
     assert.equal(parts['[data-preview-title]'].textContent, 'NVR 244 · D7');
     current.handlers.playing();
     assert.equal(parts['[data-preview-status]'].textContent, 'Tayangan langsung');
+    rows[1].dataset.alternateUrl = '/nvr-244/7/main/index.m3u8';
+    streams[1].handlers.error(null, { fatal: true, response: { code: 424 } });
+    assert.equal(streams[2].url, '/nvr-244/7/main/index.m3u8');
+    assert.equal(streams[1].destroyed, true);
+    streams[2].handlers.error(null, { fatal: true, response: { code: 424 } });
+    assert.equal(streams.length, 3);
+    assert.equal(parts['[data-preview-retry]'].hidden, false);
     rows[2].handlers.focusin();
+    streams[1].handlers.error(null, { fatal: true, response: { code: 424 } });
+    assert.equal(streams.length, 3);
     assert.equal(streams[1].destroyed, true);
     assert.equal(parts['[data-preview-screen]'].children.length, 0);
     assert.match(parts['[data-preview-status]'].textContent, /belum aktif/);

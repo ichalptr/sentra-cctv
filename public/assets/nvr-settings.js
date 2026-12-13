@@ -46,7 +46,7 @@ function setupLabelPreview(panel) {
             previous.load();
         }
     }
-    function show(row, force = false) {
+    function show(row, force = false, alternate = false) {
         if (!force && selected === row) return;
         selected?.removeAttribute('data-selected');
         clear();
@@ -54,7 +54,7 @@ function setupLabelPreview(panel) {
         row.setAttribute('data-selected', '');
         title.textContent = panel.dataset.device + ' · D' + row.dataset.labelChannel;
         retry.hidden = true;
-        const url = row.dataset.previewUrl;
+        const url = alternate ? row.dataset.alternateUrl : row.dataset.previewUrl;
         if (!url) {
             status.textContent = 'Channel ini belum aktif di konfigurasi Sentra.';
             return;
@@ -88,7 +88,12 @@ function setupLabelPreview(panel) {
             player = new window.Hls({ backBufferLength: 0, maxBufferLength: 8 });
             player.on(window.Hls.Events.MANIFEST_PARSED, play);
             player.on(window.Hls.Events.ERROR, (_, data) => {
-                if (data.fatal) failed(data.response?.code === 401 ? 'Sesi berakhir. Masuk kembali ke Sentra.' : 'Pratinjau gagal dimuat. Periksa koneksi kamera dan gateway.');
+                if (video !== current || !data.fatal) return;
+                if (!alternate && data.response?.code === 424 && row.dataset.alternateUrl) {
+                    show(row, true, true);
+                    return;
+                }
+                failed(data.response?.code === 401 ? 'Sesi berakhir. Masuk kembali ke Sentra.' : 'Pratinjau gagal dimuat. Periksa koneksi kamera dan gateway.');
             });
             player.loadSource(url);
             player.attachMedia(current);

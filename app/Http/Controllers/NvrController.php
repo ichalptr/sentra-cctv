@@ -278,8 +278,13 @@ class NvrController extends Controller
             return response('Gateway belum tersedia. Jalankan gateway lokal Sentra.', 503);
         }
         if (! $upstream->successful()) {
-            if ($upstream->status() === 404 && $file === 'index.m3u8' && str_starts_with($path, 'nvr-') && $registry->gatewayMissingLivePath($path)) {
-                return response('Channel belum terdaftar di gateway.', 409);
+            if ($file === 'index.m3u8' && str_starts_with($path, 'nvr-')) {
+                if ($upstream->status() === 404 && $registry->gatewayMissingLivePath($path)) {
+                    return response('Channel belum terdaftar di gateway.', 409);
+                }
+                if ($upstream->status() === 500) {
+                    return response('Gateway gagal membuka profil live ini.', 424);
+                }
             }
 
             return response('Stream belum tersedia. Periksa gateway, akun NVR, channel dan codec.', 502);

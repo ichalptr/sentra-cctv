@@ -15,7 +15,13 @@ class NvrRegistry
 
     private const CUSTOM_HTTP_PORTS = ['246' => 8022, '249' => 8017, '250' => 8001];
 
-    private const CUSTOM_RTSP_PORTS = ['246' => 8023];
+    private const CUSTOM_RTSP_PORTS = ['246' => 8023, '249' => 8018];
+
+    /** H.264 main segments verified when substream startup failed on 14 December 2026. */
+    private const MAIN_FIRST = [
+        'nvr-246' => [5, 6, 7, 11, 12, 14],
+        'nvr-249' => [1, 2],
+    ];
 
     // Verified against each recorder's clock and recording index on the office LAN.
     // These recorders label local wall time with Z in both ISAPI searches and RTSP playback.
@@ -149,6 +155,7 @@ class NvrRegistry
                 $name = implode(' · ', array_unique(array_filter([$alias, $area, $source], fn (string $text): bool => $text !== '')));
                 $channels[] = ['id' => $key, 'nvr' => $nvr['id'], 'name' => $name, 'area' => $area, 'alias' => $alias,
                     'nvrName' => $nvr['name'], 'channel' => $channel,
+                    'gridMain' => in_array($channel, self::MAIN_FIRST[$nvr['id']] ?? [], true),
                     'url' => route('nvr.stream', ['nvr' => $nvr['id'], 'channel' => $channel, 'profile' => 'sub', 'file' => 'index.m3u8']),
                     'compatibleUrl' => route('nvr.stream', ['nvr' => $nvr['id'], 'channel' => $channel, 'profile' => 'main', 'file' => 'compatible.mp4']),
                     'mainUrl' => route('nvr.stream', ['nvr' => $nvr['id'], 'channel' => $channel, 'profile' => 'main', 'file' => 'index.m3u8'])];

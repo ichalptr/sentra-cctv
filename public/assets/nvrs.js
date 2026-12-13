@@ -8,6 +8,7 @@ const camerasPerPage = 9;
 let page = 0;
 let players = [];
 const parked = new Map();
+const mainFirst = new Set(channels.filter(c => c.gridMain).map(c => c.id));
 let selectedNvr = 'all';
 const search = document.getElementById('camera-query');
 const reset = document.getElementById('clear-query');
@@ -35,7 +36,7 @@ function startWaitingCameras() {
 function player(channel) {
     const tile = document.createElement('article');
     tile.className = 'tile';
-    tile.innerHTML = '<div class="video-wrap"><video muted playsinline controls tabindex="-1"></video><div class="video-notice"><p></p><button type="button">Coba lagi</button></div><div class="osd"><div class="osd-id"><strong></strong><small class="expanded-hint">Pilih Main stream (HD) untuk resolusi asli. Pergantian kualitas memerlukan koneksi baru.</small></div><div class="camera-actions"><button type="button" class="stream-quality" aria-pressed="false">Main stream (HD)</button><button type="button" class="expand-camera" aria-expanded="false">Perbesar</button></div></div></div>';
+    tile.innerHTML = '<div class="video-wrap"><video muted playsinline controls tabindex="-1"></video><div class="video-notice"><p></p><button type="button">Coba lagi</button></div><div class="osd"><div class="osd-id"><strong></strong><small class="expanded-hint"></small></div><div class="camera-actions"><button type="button" class="stream-quality" aria-pressed="false">Main stream (HD)</button><button type="button" class="expand-camera" aria-expanded="false">Perbesar</button></div></div></div>';
     tile.setAttribute('aria-label', channel.name);
     const shortName = channel.alias || channel.area;
     tile.querySelector('strong').textContent = shortName && channel.nvrName
@@ -52,6 +53,9 @@ function player(channel) {
     const notice = tile.querySelector('.video-notice');
     const message = notice.querySelector('p');
     const qualityButton = tile.querySelector('.stream-quality');
+    // Main-profile tiles in the grid still use the startup queue and page reuse.
+    let gridMain = mainFirst.has(channel.id) && Boolean(channel.mainUrl);
+    let triedAlternate = false;
     let main = false;
     let compatible = false;
     let generation = 0;
@@ -114,7 +118,8 @@ function player(channel) {
     function connect() {
         const active = generation;
         armStartupTimeout();
-        const url = main ? channel.mainUrl : channel.url;
+        const usingMain = main || gridMain;
+        const url = usingMain ? channel.mainUrl : channel.url;
         if (compatible) {
             video.src = channel.compatibleUrl;
             play();
@@ -132,10 +137,21 @@ function player(channel) {
                 if (status === 401) { fail('Sesi berakhir. Masuk kembali ke Sentra.', false); return; }
                 if (status === 403) { fail('Anda tidak memiliki akses ke kamera ini.', false); return; }
                 if (status === 409) { fail('Channel belum dimuat gateway. Jika berulang, jalankan ulang gateway Sentra.'); return; }
-                if (status === 502) { fail('Gateway gagal mengambil video. Periksa ' + (main ? 'main stream' : 'substream') + ' channel ini di NVR.'); return; }
+                if (status === 424) {
+                    if (!main && !triedAlternate && channel.mainUrl && channel.url) {
+                        triedAlternate = true;
+                        gridMain = !gridMain;
+                        updateQualityButton();
+                        start();
+                    } else {
+                        fail(main ? 'Main stream gagal dimuat.' : 'Kedua profil video gagal dimuat. Periksa status kamera di NVR.');
+                    }
+                    return;
+                }
+                if (status === 502) { fail('Gateway gagal mengambil video. Periksa ' + (usingMain ? 'main stream' : 'substream') + ' channel ini di NVR.'); return; }
                 if (status === 503) { fail('Gateway video kantor belum tersedia. Mencoba kembali…'); return; }
                 if (main && channel.compatibleUrl && (!status || status < 400)) { start(true); return; }
-                if (data.details === 'manifestIncompatibleCodecsError') { fail('Codec substream tidak didukung. Periksa opsi H.264 di NVR.', false); return; }
+                if (data.details === 'manifestIncompatibleCodecsError') { fail(usingMain ? 'Codec main stream tidak didukung browser.' : 'Codec substream tidak didukung. Periksa opsi H.264 di NVR.', false); return; }
                 fail(main ? 'Main stream belum tersedia. Periksa sumber video di gateway.' : 'Gagal memutar video. Periksa gateway dan konfigurasi NVR.');
             });
             hls.on(window.Hls.Events.LEVEL_UPDATED, () => {
@@ -156,6 +172,11 @@ function player(channel) {
     }
     video.addEventListener('timeupdate', () => {
         if (stopped || suspended || waitingForPlaylist || video.currentTime <= lastTime) return;
+        if (!main && triedAlternate) {
+            if (gridMain) mainFirst.add(channel.id);
+            else mainFirst.delete(channel.id);
+            triedAlternate = false;
+        }
         retryCount = 0;
         lastTime = video.currentTime; lastAdvance = Date.now(); clearTimeout(timeout);
         if (!notice.hidden) inform('', 'playing');
@@ -171,14 +192,21 @@ function player(channel) {
     video.addEventListener('ended', () => {
         if (compatible && !stopped && !suspended && video.ended) start(true);
     });
-    notice.querySelector('button').addEventListener('click', () => start());
+    notice.querySelector('button').addEventListener('click', () => {
+        triedAlternate = false;
+        start();
+    });
     function setMainStream(enabled) {
-        if (main === enabled || (enabled && !channel.mainUrl)) return;
+        if (gridMain || main === enabled || (enabled && !channel.mainUrl)) return;
         main = enabled;
         updateQualityButton();
         start();
     }
     function updateQualityButton() {
+        qualityButton.hidden = gridMain;
+        tile.querySelector('.expanded-hint').textContent = gridMain
+            ? 'Tayangan ini sudah menggunakan main stream.'
+            : 'Pilih Main stream (HD) untuk resolusi asli. Pergantian kualitas memerlukan koneksi baru.';
         qualityButton.textContent = main ? 'Kembali ke substream' : 'Main stream (HD)';
         qualityButton.setAttribute('aria-pressed', String(main));
     }
